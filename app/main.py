@@ -13,6 +13,7 @@ from app.engine import start_engine, get_latest_frame, get_status
 from app.clock import now, iso_now
 from app.rules import _raise_alert
 from app.auth import router as auth_router, require_admin, get_current_role, log_audit
+from app.ws import router as ws_router
 
 app = FastAPI()
 
@@ -25,11 +26,21 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+from app.heartbeat import start_heartbeat
+from app.webhooks import start_webhook_worker
+from app.maintenance import start_maintenance
+from app.scheduler import start_scheduler
+import time
+
 @app.on_event("startup")
 def startup_event():
     init_db()
     load_config()
     start_engine()
+    start_heartbeat(time.time())
+    start_webhook_worker()
+    start_maintenance()
+    start_scheduler()
 
 def frame_generator(camera_id=None):
     import time
@@ -437,3 +448,18 @@ def daily_report(role: str = Depends(require_admin)):
     
     return HTMLResponse(content=html)
 
+
+@app.get("/api/reports/daily.pdf")
+def get_daily_pdf(date: str):
+    from app.reports import generate_daily_pdf
+    import os
+    pdf_path = f"data/reports/daily_{date}.pdf"
+    if not os.path.exists(pdf_path):
+        pdf_path = generate_daily_pdf(date)
+    return FileResponse(pdf_path, media_type="application/pdf", filename=f"daily_{date}.pdf")
+
+@app.get("/api/cameras/{camera_id}/detected-plate")
+def get_detected_plate(camera_id: str):
+    from app.engine import get_latest_plate
+    plate = get_latest_plate(camera_id)
+    return {"camera_id": camera_id, "plate": plate}

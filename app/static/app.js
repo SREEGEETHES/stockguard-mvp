@@ -662,3 +662,49 @@ window.location.hash = window.location.hash || '#/dashboard';
 setInterval(fetchStatus, 1000);
 setInterval(fetchTables, 3000);
 fetchTables();
+
+let audioCtx = null;
+let sirenOscillator = null;
+let sirenPlaying = false;
+let sirenEnabled = false;
+
+function toggleSiren() {
+  sirenEnabled = !sirenEnabled;
+  document.getElementById('siren-status').innerText = 'Siren: ' + (sirenEnabled ? 'ON' : 'OFF');
+}
+
+function playSiren() {
+  if (!sirenEnabled) return;
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (sirenPlaying) return;
+  sirenPlaying = true;
+  
+  sirenOscillator = audioCtx.createOscillator();
+  const gainNode = audioCtx.createGain();
+  sirenOscillator.connect(gainNode);
+  gainNode.connect(audioCtx.destination);
+  
+  sirenOscillator.type = 'square';
+  sirenOscillator.frequency.setValueAtTime(400, audioCtx.currentTime);
+  sirenOscillator.frequency.linearRampToValueAtTime(800, audioCtx.currentTime + 0.5);
+  
+  sirenOscillator.start();
+  setTimeout(() => {
+    sirenOscillator.stop();
+    sirenPlaying = false;
+  }, 2000);
+}
+
+const ws = new WebSocket(`ws://${location.host}/ws/events`);
+ws.onmessage = (event) => {
+  const msg = JSON.parse(event.data);
+  if (msg.event === 'alert_triggered') {
+    if (msg.data.severity === 'high') {
+      playSiren();
+    }
+  } else if (msg.event === 'count_update') {
+    fetchStatus(); // re-fetch stats
+  } else if (msg.event === 'plate_detected') {
+    // maybe flash UI
+  }
+};

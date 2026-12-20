@@ -1,0 +1,8 @@
+from ultralytics import YOLO
+
+def export_model():
+    model = YOLO("models/cartons.pt")
+    model.export(format="onnx")
+
+if __name__ == "__main__":
+    export_model()

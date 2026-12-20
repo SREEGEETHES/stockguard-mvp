@@ -70,6 +70,14 @@ class Setting(Base):
     key = Column(String, primary_key=True)
     value = Column(String)
 
+class WebhookOutbox(Base):
+    __tablename__ = 'webhook_outbox'
+    id = Column(Integer, primary_key=True)
+    payload = Column(String)
+    created_at = Column(String)
+    retries = Column(Integer, default=0)
+    status = Column(String, default="pending")
+
 engine = create_engine('sqlite:///data/stockguard.db', connect_args={'check_same_thread': False, 'timeout': 15.0})
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
@@ -78,7 +86,7 @@ def init_db():
     
     # Auto-migration for camera_id
     with engine.connect() as conn:
-        for table in ['dispatches', 'count_events', 'alerts']:
+        for table in ['dispatches', 'count_events', 'alerts', 'webhook_outbox']:
             try:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN camera_id VARCHAR DEFAULT 'cam_1'")
             except Exception:

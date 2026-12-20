@@ -105,4 +105,11 @@ def _raise_alert(type_, severity, message, trigger_frame, camera_id):
     alert_id = alert.id
     db.close()
     
+    from app.ws import broadcast_event
+    broadcast_event("alert_triggered", {"id": alert_id, "type": type_, "severity": severity, "message": message, "camera_id": camera_id})
+    
+    if severity == "high":
+        from app.webhooks import enqueue_webhook
+        enqueue_webhook("alert_triggered", {"id": alert_id, "type": type_, "severity": severity, "message": message, "camera_id": camera_id})
+    
     trigger_clip(alert_id, trigger_frame, camera_id)
