@@ -35,7 +35,23 @@ function closeModal() {
 
 function renderDashboard() {
   const s = state.summary || {};
+  
   const st = state.status || {};
+  st.total_out = 0;
+  st.produced_today = 0;
+  if(st.cameras) {
+     for(let k in st.cameras) {
+        st.total_out += (st.cameras[k].out_today || 0);
+        if(state.settings && state.settings.cameras) {
+           let c = state.settings.cameras.find(x => x.id === k);
+           if(c && c.camera_role === 'production_line') {
+              st.produced_today += (st.cameras[k].out_today || 0);
+              st.total_out -= (st.cameras[k].out_today || 0); // exclude production from total out
+           }
+        }
+     }
+  }
+
   
   const mismatchVal = s.mismatch_today || 0;
   let mismatchClass = mismatchVal === 0 ? 'green' : 'red';
@@ -127,6 +143,23 @@ function renderDashboard() {
         <div class="stat-val ${alertsVal > 0 ? 'amber' : ''}">${alertsVal}</div>
         <div class="stat-cap">${st.unreviewed_alerts || 0} unreviewed</div>
       </div>
+      <div class="card stat-card">
+        <div class="stat-label">Production Line</div>
+        <div class="stat-val">${st.produced_today || 0}</div>
+        <div class="stat-cap">Produced Today</div>
+      </div>
+      <div class="card stat-card">
+        <div class="stat-label">Shrinkage / Stock Diff</div>
+        <div class="stat-val ${((st.produced_today || 0) - (st.total_out || 0)) < 0 ? 'red' : ''}">${(st.produced_today || 0) - (st.total_out || 0)}</div>
+        <div class="stat-cap">Produced - Total Dispatched</div>
+      </div>
+
+      <div class="card stat-card">
+        <div class="stat-label">Audio Siren</div>
+        <div class="stat-val" id="siren-status" style="font-size: 16px;">OFF</div>
+        <div class="stat-cap" style="margin-top: 5px;"><button class="btn btn-primary" style="font-size: 10px; padding: 2px 6px;" onclick="toggleSiren()">Toggle</button></div>
+      </div>
+
     </div>
     <div class="row">
       <div class="card live-cam-card">
@@ -164,7 +197,23 @@ function renderDashboard() {
 }
 
 function renderDispatches() {
+  
   const st = state.status || {};
+  st.total_out = 0;
+  st.produced_today = 0;
+  if(st.cameras) {
+     for(let k in st.cameras) {
+        st.total_out += (st.cameras[k].out_today || 0);
+        if(state.settings && state.settings.cameras) {
+           let c = state.settings.cameras.find(x => x.id === k);
+           if(c && c.camera_role === 'production_line') {
+              st.produced_today += (st.cameras[k].out_today || 0);
+              st.total_out -= (st.cameras[k].out_today || 0); // exclude production from total out
+           }
+        }
+     }
+  }
+
   const dispHTML = state.dispatches.map(d => {
     let diffStr = d.diff === 0 ? '0' : (d.diff > 0 ? `+${d.diff}` : d.diff);
     let diffCls = d.diff === 0 ? 'diff-green' : 'diff-red';
@@ -255,7 +304,23 @@ window.startDispatch = async () => {
 
 window.closeDispatchModal = (id) => {
   const d = state.dispatches.find(x => x.id === id);
+  
   const st = state.status || {};
+  st.total_out = 0;
+  st.produced_today = 0;
+  if(st.cameras) {
+     for(let k in st.cameras) {
+        st.total_out += (st.cameras[k].out_today || 0);
+        if(state.settings && state.settings.cameras) {
+           let c = state.settings.cameras.find(x => x.id === k);
+           if(c && c.camera_role === 'production_line') {
+              st.produced_today += (st.cameras[k].out_today || 0);
+              st.total_out -= (st.cameras[k].out_today || 0); // exclude production from total out
+           }
+        }
+     }
+  }
+
   const camNet = (st.open_dispatches && st.open_dispatches[d.camera_id]) ? st.open_dispatches[d.camera_id].net_count : 0;
   const diff = camNet - d.invoice_qty;
   let resStr = diff === 0 ? 'Matched' : (diff > 0 ? `Excess +${diff}` : `Short ${diff}`);
