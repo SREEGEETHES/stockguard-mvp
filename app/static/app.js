@@ -368,6 +368,17 @@ window.saveSettings = async () => {
       x2: parseInt(document.getElementById('set-lx2').value),
       y2: parseInt(document.getElementById('set-ly2').value)
     };
+    try {
+        let rz = document.getElementById('set-rz').value;
+        targetCam.restricted_zone = rz ? JSON.parse(rz) : [];
+        let zw = document.getElementById('set-zw').value;
+        targetCam.zone_warehouse = zw ? JSON.parse(zw) : null;
+        let zt = document.getElementById('set-zt').value;
+        targetCam.zone_truck = zt ? JSON.parse(zt) : null;
+    } catch(e) {
+        showToast('Invalid JSON for zones', 'error');
+        return;
+    }
   }
 
   const payload = {
@@ -449,6 +460,10 @@ function renderSettings() {
              <button class="btn btn-secondary" onclick="swapLineDirection()">Swap direction</button>
              <span style="font-size:12px; color:#64748B; margin-left:8px;">Current OUT side: <span id="set-out-side">${cam.out_side || 'positive'}</span></span>
           </div>
+          <div class="form-group" style="margin-top:12px"><label class="form-label">Warehouse Zone (JSON [[x,y],...])</label><input class="input" type="text" id="set-zw" value="${cam.zone_warehouse ? JSON.stringify(cam.zone_warehouse) : ''}"></div>
+          <div class="form-group"><label class="form-label">Truck Zone (JSON [[x,y],...])</label><input class="input" type="text" id="set-zt" value="${cam.zone_truck ? JSON.stringify(cam.zone_truck) : ''}"></div>
+          <div class="form-group"><label class="form-label">Restricted Zone (JSON [[x,y],...])</label><input class="input" type="text" id="set-rz" value="${JSON.stringify(cam.restricted_zone || [])}"></div>
+          <button class="btn btn-secondary" style="width:100%; margin-top:8px" onclick="resetTamperRef('${activeCamId}')">Reset Tamper Reference</button>
         </div>
       </div>
       <div class="settings-col">
@@ -477,11 +492,50 @@ function renderSettings() {
           <div class="settings-card-title">Reconciliation</div>
           <div class="form-group"><label class="form-label">Mismatch tolerance</label><input class="input" type="number" id="set-tol" value="${s.mismatch_tolerance || 0}"></div>
         </div>
+        <div class="settings-card">
+          <div class="settings-card-title">System & Logs</div>
+          <button class="btn btn-secondary" onclick="viewAuditLogs()">View Audit Logs</button>
+          <button class="btn btn-secondary" style="margin-top:10px" onclick="doLogout()">Logout</button>
+        </div>
       </div>
     </div>
     <button class="btn btn-primary fixed-save-btn" onclick="saveSettings()">Save settings</button>
   `;
 }
+
+window.resetTamperRef = async function(camId) {
+    try {
+        await fetchAPI(`/api/cameras/${camId}/reset-reference`, { method: 'POST' });
+        showToast("Tamper reference reset");
+    } catch(e) {}
+};
+
+window.viewAuditLogs = async function() {
+    try {
+        let logs = await fetchAPI('/api/audit-logs');
+        let rows = logs.map(l => `<tr><td>${l.ts}</td><td>${l.role}</td><td>${l.action}</td><td>${l.target}</td><td>${l.details}</td></tr>`).join('');
+        document.getElementById('modal-container').innerHTML = `
+        <div class="modal-overlay" onclick="closeModal()">
+            <div class="modal-content" style="max-width:800px; width:100%" onclick="event.stopPropagation()">
+                <div class="modal-title">Audit Logs</div>
+                <div style="max-height:400px; overflow:auto;">
+                    <table class="table" style="font-size:13px;">
+                        <thead><tr><th>Time</th><th>Role</th><th>Action</th><th>Target</th><th>Details</th></tr></thead>
+                        <tbody>${rows}</tbody>
+                    </table>
+                </div>
+                <div style="margin-top:20px;text-align:right">
+                    <button class="btn btn-secondary" onclick="closeModal()">Close</button>
+                </div>
+            </div>
+        </div>`;
+    } catch(e) {}
+};
+
+window.doLogout = async function() {
+    await fetch('/api/auth/logout', {method:'POST'});
+    location.reload();
+};
 
 window.updateLinePreview = function() {
   const x1 = document.getElementById('set-lx1').value;

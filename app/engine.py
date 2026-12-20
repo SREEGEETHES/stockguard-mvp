@@ -247,7 +247,7 @@ def _camera_worker(camera_id):
                     db.close()
                     
                     from app.clips import trigger_clip
-                    trigger_clip(camera_id, alert_id, frame.copy())
+                    trigger_clip(alert_id, frame.copy(), camera_id)
                     last_tamper_alert = time.time()
                 
             append_frame(camera_id, frame.copy(), fps)
