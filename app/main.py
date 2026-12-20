@@ -463,3 +463,12 @@ def get_detected_plate(camera_id: str):
     from app.engine import get_latest_plate
     plate = get_latest_plate(camera_id)
     return {"camera_id": camera_id, "plate": plate}
+
+@app.post("/api/cameras/{camera_id}/reset-tamper")
+def reset_tamper(camera_id: str, role: str = Depends(get_current_role)):
+    require_admin(role)
+    import os
+    ref_path = f"data/ref_{camera_id}.jpg"
+    if os.path.exists(ref_path):
+        os.remove(ref_path)
+    return {"status": "ok"}

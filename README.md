@@ -1,71 +1,56 @@
-# StockGuard V3 Enterprise
+# StockGuard V4 Flagship
 
-StockGuard is an enterprise-grade factory theft-prevention system using YOLO and ByteTrack to automatically track and reconcile outgoing shipments. V3 brings multi-camera RTSP support, two-zone counting logic, camera tamper detection, and RBAC to secure your loading bays.
+Welcome to **StockGuard V4 Flagship**, the enterprise-grade, plug-and-play industrial vision platform for anti-theft and ERP integration.
 
-## Features (V2/V3)
-- **Multi-Camera RTSP Support:** Run concurrent tracking streams from standard CCTV cameras (Hikvision, Dahua, CP Plus).
-- **Two-Zone Transition State Machine:** Eliminates counting errors by requiring strict carton transitions from `Warehouse Zone` -> `Truck Zone`. Prevents double-counting from workers loitering or oscillating on boundaries.
-- **Anti-Tamper & Obstruction Detection:** AI instantly spots when cameras are blocked, blurred, or physically rotated/moved and sends priority alerts.
-- **Role-Based Access Control (RBAC):** `guard` and `admin` roles ensure secure dashboard access, audit logging, and settings management.
-- **Active Learning Hard-Negatives:** Built-in tools for collecting false-alarm frames for automated re-training.
-- **Telegram Clip Alerts & CSV Reports:** Get 10-second video clips of anomalies directly to your phone. Export daily reconciliation reports to CSV/PDF.
+## V4 Flagship Features
 
-## Default Credentials
-When first starting, StockGuard uses the following roles (configurable in `config.yaml`):
-- **Admin**: Username: `admin`, Password: `admin123`
-- **Guard**: Username: `guard`, Password: `0000`
+1. **Interactive Visual Zone & Line Drawer UI**
+   - HTML5 Canvas Calibration Tool on the Settings page.
+   - Visually draw `zone_warehouse` (blue) and `zone_truck` (green) directly over the camera feed.
+   - "Reload Snapshot" and "Reset Tamper Reference" capabilities.
 
-## Installation
+2. **Automatic License Plate Recognition (ANPR)**
+   - Utilizes `rapidocr-onnxruntime` for edge-friendly, CPU-based ANPR.
+   - Detects trucks, crops license plates, normalizes Indian plate patterns, and stores the latest plate.
+   - "Auto-Fill Plate" button on the New Dispatch modal for fast data entry.
 
-### Prerequisites (Ubuntu)
+3. **Real-Time WebSocket Alerts & Browser Audio Siren**
+   - Zero-polling event broadcasting via FastAPI WebSockets (`/ws/events`).
+   - Browser Web Audio API siren for high-severity alerts (`camera_tamper`, `after_hours_movement`).
+
+4. **Production Line Conveyor Mode & Warehouse Shrinkage**
+   - Configurable `camera_role` (`loading_bay` vs `production_line`).
+   - Tracks `Produced Today` from production lines and visualizes Shrinkage/Stock Differences on the Dashboard.
+
+5. **Outbound ERP Webhooks & Storage Maintenance**
+   - Webhook outbox using an SQLite queue with auto-retries and HMAC signatures.
+   - Automatic nightly maintenance: SQLite DB compression/backup and intelligent >30-day alert clip retention cleanup.
+
+6. **Automated Daily Shift PDF Report & Telegram Digest**
+   - Executive PDF generation via `fpdf2` summarizing dispatches, production, shrinkage, and alerts.
+   - Automatic Telegram broadcast at configurable times (e.g., `21:00`).
+
+7. **Turnkey Docker Deployment & Cloud Heartbeat Ping**
+   - Single-command `docker-compose up` setup.
+   - 60-second JSON health pings to external monitoring endpoints reporting uptime and disk usage.
+
+8. **ONNX Fast-Inference Export**
+   - `tools/export_onnx.py` provided to natively export PyTorch models to ONNX.
+   - Dynamic `inference_backend` selection between PyTorch and ONNX for hardware acceleration.
+
+## Setup & Deployment
+
+Using Docker Compose (Recommended):
 ```bash
-sudo apt update
-sudo apt install ffmpeg python3-venv python3-pip libgl1
+docker-compose up -d --build
 ```
+Volumes (`./data`, `./models`, `./videos`, `./config.yaml`) persist across restarts.
 
-### Prerequisites (Windows)
-1. Install Python 3.10+
-2. Download and install `FFmpeg` (add to PATH).
-
-### Setup
+Manual setup:
 ```bash
-# Clone the repository
-git clone https://github.com/your-org/stockguard.git
-cd stockguard
-
-# Create and activate virtual environment
 python3 -m venv .venv
-source .venv/bin/activate  # On Windows: .venv\Scripts\activate
-
-# Install dependencies
+source .venv/bin/activate
 pip install -r requirements.txt
-
-# Start the application
-python run.py
+python3 tools/export_onnx.py
+uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
-Open your browser and navigate to `http://localhost:8000`.
-
-## Configuring RTSP Cameras & Zones
-Edit `config.yaml` to specify your factory's RTSP streams and zones.
-```yaml
-cameras:
-  - id: cam_1
-    name: "Bay 1 (Hikvision)"
-    source: "rtsp://admin:password@192.168.1.64:554/Streaming/Channels/101"
-    enabled: true
-    zone_warehouse: [[100, 100], [500, 100], [500, 400], [100, 400]]
-    zone_truck: [[600, 100], [1000, 100], [1000, 400], [600, 400]]
-```
-*Note: You can fine-tune coordinates visually in the Settings tab using the live overlay.*
-
-## Retraining on Real Factory Footage
-If StockGuard encounters new carton types, you can re-train the model easily.
-1. Any alerts marked as "False Alarm" by admins will auto-collect in `data/hard_negatives/`.
-2. Extract more frames using the included tool:
-   ```bash
-   python tools/extract_frames.py --video videos/raw_cctv.mp4 --out dataset/images
-   ```
-3. Upload `dataset/` to Google Drive and use `tools/train_colab.ipynb` to fine-tune `yolov8n.pt`. 
-
-## Support
-Check the Audit Logs in the Admin Settings for troubleshooting, and ensure the Telegram Bot token is correctly provisioned for clips.

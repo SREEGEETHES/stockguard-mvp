@@ -46,7 +46,8 @@ def generate_daily_pdf(date_str: str) -> str:
         config = load_config()
         cameras = config.get("cameras", {})
         produced_today = 0
-        for cam_id, cam_cfg in cameras.items():
+        for cam_cfg in cameras:
+            cam_id = cam_cfg.get("id")
             if cam_cfg.get("camera_role") == "production_line":
                 out_to_in = db.query(func.count(CountEvent.id)).filter(
                     CountEvent.camera_id == cam_id,

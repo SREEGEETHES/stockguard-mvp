@@ -72,3 +72,15 @@ Currently verifying runtime functionality and closing loops on QA.
 - [x] Hard-Negative Collector (Auto-saves false alarm frames for retraining).
 - [x] CSV Reconciliation Export API (`GET /api/dispatches/export`) and Daily HTML report.
 - [x] V3 Production `README.md` completely rewritten.
+
+## Iteration #8 Fixes (V4 Flagship)
+- [x] 1. Interactive Visual Zone & Line Drawer UI (HTML5 Canvas Calibration Tool).
+- [x] 2. Automatic License Plate Recognition (ANPR) using RapidOCR.
+- [x] 3. Real-Time WebSocket Alerts & Browser Audio Siren.
+- [x] 4. Production Line Conveyor Mode & Warehouse Shrinkage math.
+- [x] 5. Outbound ERP Webhook Sync & Nightly DB Maintenance / Clip Retention.
+- [x] 6. Automated Daily Shift PDF Report (fpdf2) & Telegram Digest via scheduler.
+- [x] 7. Turnkey Docker Deployment (`Dockerfile`, `docker-compose.yml`) & Cloud Heartbeat Ping.
+- [x] 8. ONNX Fast-Inference Export script and dynamic model loading.
+- [x] V4 Flagship Test Suite passes with 0 regressions.
+- [x] `README.md` completely updated for V4 capabilities.

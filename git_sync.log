@@ -699,3 +699,20 @@ fatal: unable to access 'https://https://github.com/': Could not resolve host: h
     </main>
   </body>
 </html>
+[v4-flagship e226cf4] Auto-sync V4 flagship build 2026-12-20 17:43:15
+ 22 files changed, 1004 insertions(+), 4 deletions(-)
+ create mode 100644 Dockerfile
+ create mode 100644 SPEC_V4.md
+ create mode 100644 app/anpr.py
+ create mode 100644 app/heartbeat.py
+ create mode 100644 app/maintenance.py
+ create mode 100644 app/reports.py
+ create mode 100644 app/scheduler.py
+ create mode 100644 app/webhooks.py
+ create mode 100644 app/ws.py
+ create mode 100644 docker-compose.yml
+ create mode 100644 models/cartons.onnx
+ create mode 100644 patch_js.py
+ create mode 100644 patch_main.py
+ create mode 100644 tools/export_onnx.py
+fatal: repository 'https://github.com/' not found
