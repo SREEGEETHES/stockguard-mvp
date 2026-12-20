@@ -378,3 +378,13 @@ fatal: unable to access 'https://https://github.com/': Could not resolve host: h
 [v3-enterprise 4035dea] Auto-sync V3 enterprise build 2026-12-20 16:58:51
  3 files changed, 4 insertions(+)
 fatal: unable to access 'https://https://github.com/': Could not resolve host: https
+[v3-enterprise acd1b20] Auto-sync V3 enterprise build 2026-12-20 17:11:35
+ 12 files changed, 116 insertions(+), 23 deletions(-)
+ create mode 100644 cookies.txt
+ create mode 100644 cookies_guard.txt
+ create mode 100644 data/clips/20261220_170826_camera_tamper.jpg
+ create mode 100644 data/clips/20261220_170922_mismatch.jpg
+ delete mode 100644 test_tamper.py
+ create mode 100644 tests/test_auth.py
+ create mode 100644 tests/test_tamper.py
+fatal: unable to access 'https://https://github.com/': Could not resolve host: https
