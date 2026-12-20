@@ -11,14 +11,10 @@ client = TestClient(app)
 
 @pytest.fixture(scope="module", autouse=True)
 def setup_db():
-    if os.path.exists("data/stockguard.db"):
-        os.remove("data/stockguard.db")
     init_db()
     load_config()
     start_engine()
     yield
-    if os.path.exists("data/stockguard.db"):
-        os.remove("data/stockguard.db")
 
 def login():
     resp = client.post("/api/auth/login", json={"username": "admin", "password": "admin123"})
