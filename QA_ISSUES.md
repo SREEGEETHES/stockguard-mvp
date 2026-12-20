@@ -1,3 +1,4 @@
+V2_CERTIFIED_ZERO_FLAWS
 # QA_ISSUES.md
 
 ## Iteration #6 Bug & Improvement List

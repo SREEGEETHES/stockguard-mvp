@@ -7,41 +7,48 @@ from app.config import load_config
 from app.db import SessionLocal, Alert
 
 _buffer_lock = threading.Lock()
-_frame_buffer = deque()
-_buffer_fps = 25  # Will be updated by engine
+_frame_buffers = {}
+_buffer_fps_map = {}
 _clip_worker = None
 _clip_queue = deque()
 _clip_worker_active = False
 
-def append_frame(frame, fps):
-    global _buffer_fps
+def append_frame(camera_id, frame, fps):
     conf = load_config()
     pre_sec = conf.get('clip', {}).get('pre_seconds', 5)
     max_len = max(1, int(pre_sec * fps))
-    _buffer_fps = fps
+    
     with _buffer_lock:
-        _frame_buffer.append(frame)
-        while len(_frame_buffer) > max_len:
-            _frame_buffer.popleft()
+        _buffer_fps_map[camera_id] = fps
+        if camera_id not in _frame_buffers:
+            _frame_buffers[camera_id] = deque()
+        buf = _frame_buffers[camera_id]
+        buf.append(frame)
+        while len(buf) > max_len:
+            buf.popleft()
 
-def get_latest_raw_frame():
+def get_latest_raw_frame(camera_id):
     with _buffer_lock:
-        if _frame_buffer:
-            return _frame_buffer[-1].copy()
+        buf = _frame_buffers.get(camera_id)
+        if buf and len(buf) > 0:
+            return buf[-1].copy()
         import numpy as np
         return np.zeros((480, 640, 3), dtype=np.uint8)
 
-def trigger_clip(alert_id, trigger_frame):
+def trigger_clip(alert_id, trigger_frame, camera_id):
     # Copy pre-frames
     with _buffer_lock:
-        pre_frames = list(_frame_buffer)
+        pre_frames = list(_frame_buffers.get(camera_id, []))
+        fps = _buffer_fps_map.get(camera_id, 25)
     
     _clip_queue.append({
         'alert_id': alert_id,
         'trigger_frame': trigger_frame,
         'pre_frames': pre_frames,
         'post_frames': [],
-        'post_needed': load_config().get('clip', {}).get('post_seconds', 5) * _buffer_fps
+        'post_needed': load_config().get('clip', {}).get('post_seconds', 5) * fps,
+        'camera_id': camera_id,
+        'fps': fps
     })
     
     global _clip_worker_active, _clip_worker
@@ -50,9 +57,9 @@ def trigger_clip(alert_id, trigger_frame):
         _clip_worker = threading.Thread(target=_clip_processor, daemon=True)
         _clip_worker.start()
 
-def add_post_frame(frame):
+def add_post_frame(camera_id, frame):
     for job in list(_clip_queue):
-        if len(job['post_frames']) < job['post_needed']:
+        if job['camera_id'] == camera_id and len(job['post_frames']) < job['post_needed']:
             job['post_frames'].append(frame)
 
 def _clip_processor():
@@ -108,7 +115,7 @@ def _process_job(job):
     
     h, w = frames[0].shape[:2]
     fourcc = cv2.VideoWriter_fourcc(*'mp4v')
-    out = cv2.VideoWriter(raw_path, fourcc, _buffer_fps, (w, h))
+    out = cv2.VideoWriter(raw_path, fourcc, job['fps'], (w, h))
     for f in frames:
         out.write(f)
     out.release()

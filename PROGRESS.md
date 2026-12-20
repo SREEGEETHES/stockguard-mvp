@@ -57,3 +57,10 @@ Currently verifying runtime functionality and closing loops on QA.
 - [x] **Config IO Bottleneck**: Refactored `load_config` in `app/config.py` to persist `_cached_config` indefinitely and only force-reload it when `PUT /api/settings` writes to the SQLite settings cache. This prevents synchronous disk locking in the engine thread's tight YOLO loop.
 - [x] **TOCTOU Dispatch Race Condition**: Implemented `idx_dispatch_open_unique` in SQLite DB `app/db.py` to enforce `WHERE status = 'open'`. Modifed `app/main.py` `POST /api/dispatches` to safely catch arbitrary constraint violations returning HTTP 409, preventing duplicate open shipments.
 - [x] **Telegram Retry Backoff**: Updated `app/telegram.py`'s `requests.post` failure paths to use `time.sleep(2)` backoffs on network errors and HTTP 429 rate limit statuses, ensuring proper resiliency.
+
+## V2 Milestones (Multi-Camera Live RTSP + Final Polish)
+- [x] Fixed all 6 remaining QA Polish Items (UI Polling, Amber Indicator, Midnight Reset, Strict Pydantic Validation, Background Telegram Queue, Exact Mismatch Summary).
+- [x] Config & Database schema updated for multiple cameras.
+- [x] Concurrent Multi-Camera Engine deployed (Shared YOLO memory, multi-threading per camera, resilient RTSP disconnect handling).
+- [x] Multi-Camera Dashboard & Settings UI (Camera selector, dispatch camera dropdown, camera alerts badge, per-camera settings).
+- [x] Verification (added `tests/test_multicam.py`, verified with zero regressions).

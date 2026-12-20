@@ -26,7 +26,7 @@ def is_after_hours(iso_now_str, conf):
     else:
         return dt_start <= current_time <= dt_end
 
-def check_after_hours(cx, cy, trigger_frame):
+def check_after_hours(camera_id, cx, cy, trigger_frame):
     conf = load_config()
     ah = conf.get('after_hours', {})
     start = ah.get('start', '21:00')
@@ -44,11 +44,14 @@ def check_after_hours(cx, cy, trigger_frame):
     else:
         is_active = dt_start <= current_time <= dt_end
         
+    tid = f'person_in_zone_{camera_id}'
+    
     if not is_active:
-        _person_dwell.clear()
+        _person_dwell.pop(tid, None)
         return False
         
-    zone = conf.get('restricted_zone', [])
+    cam_conf = next((c for c in conf.get('cameras', []) if c['id'] == camera_id), None)
+    zone = cam_conf.get('restricted_zone', []) if cam_conf else conf.get('restricted_zone', [])
     if not zone:
         return False
         
@@ -57,7 +60,6 @@ def check_after_hours(cx, cy, trigger_frame):
     pts = pts.reshape((-1, 1, 2))
     inside = cv2.pointPolygonTest(pts, (cx, cy), False) >= 0
     
-    tid = 'person_in_zone'
     if inside:
         if tid not in _person_dwell:
             _person_dwell[tid] = current_ts
@@ -65,39 +67,42 @@ def check_after_hours(cx, cy, trigger_frame):
             dwell_sec = conf.get('person_dwell_seconds', 3)
             if current_ts - _person_dwell[tid] >= dwell_sec:
                 cooldown = conf.get('alert_cooldown_seconds', 120)
-                if current_ts - _last_alert_time.get('after_hours', 0) >= cooldown:
-                    _last_alert_time['after_hours'] = current_ts
+                alert_key = f'after_hours_{camera_id}'
+                if current_ts - _last_alert_time.get(alert_key, 0) >= cooldown:
+                    _last_alert_time[alert_key] = current_ts
                     _person_dwell.pop(tid, None)
-                    _raise_alert('after_hours', 'high', f"Person detected in loading zone at {current_time.strftime('%H:%M:%S')}.", trigger_frame)
+                    _raise_alert('after_hours', 'high', f"Person detected in loading zone {camera_id} at {current_time.strftime('%H:%M:%S')}.", trigger_frame, camera_id)
     else:
         _person_dwell.pop(tid, None)
         
     return is_active
 
-def check_unplanned_movement(trigger_frame):
+def check_unplanned_movement(camera_id, trigger_frame):
     conf = load_config()
     db = SessionLocal()
-    open_d = db.query(Dispatch).filter(Dispatch.status == 'open').first()
+    open_d = db.query(Dispatch).filter(Dispatch.status == 'open', Dispatch.camera_id == camera_id).first()
     db.close()
     
     current_ts = now().timestamp()
     if not open_d:
         cooldown = 60
-        if current_ts - _last_alert_time.get('unplanned_movement', 0) >= cooldown:
-            _last_alert_time['unplanned_movement'] = current_ts
-            _raise_alert('unplanned_movement', 'high', "Carton left the loading bay with no open dispatch.", trigger_frame)
+        alert_key = f'unplanned_movement_{camera_id}'
+        if current_ts - _last_alert_time.get(alert_key, 0) >= cooldown:
+            _last_alert_time[alert_key] = current_ts
+            _raise_alert('unplanned_movement', 'high', f"Carton left {camera_id} with no open dispatch.", trigger_frame, camera_id)
 
-def _raise_alert(type_, severity, message, trigger_frame):
+def _raise_alert(type_, severity, message, trigger_frame, camera_id):
     db = SessionLocal()
     alert = Alert(
         ts=iso_now(),
         type=type_,
         severity=severity,
-        message=message
+        message=message,
+        camera_id=camera_id
     )
     db.add(alert)
     db.commit()
     alert_id = alert.id
     db.close()
     
-    trigger_clip(alert_id, trigger_frame)
+    trigger_clip(alert_id, trigger_frame, camera_id)

@@ -2,7 +2,7 @@ from fastapi import FastAPI, Request, HTTPException, Form
 from fastapi.responses import StreamingResponse, JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
-from typing import List, Optional, Literal
+from typing import List, Optional, Literal, Dict, Any
 from pydantic import BaseModel
 import asyncio
 from datetime import datetime
@@ -28,7 +28,7 @@ def startup_event():
     load_config()
     start_engine()
 
-def frame_generator():
+def frame_generator(camera_id=None):
     import time
     import cv2
     import numpy as np
@@ -40,7 +40,7 @@ def frame_generator():
     blank_bytes = blank_buffer.tobytes()
 
     while True:
-        frame = get_latest_frame()
+        frame = get_latest_frame(camera_id)
         if frame:
             yield (b'--frame\r\n'
                    b'Content-Type: image/jpeg\r\n\r\n' + frame + b'\r\n')
@@ -61,7 +61,7 @@ def api_status():
     conf = load_config()
     db = SessionLocal()
     
-    open_d = db.query(Dispatch).filter(Dispatch.status == 'open').first()
+    open_ds = db.query(Dispatch).filter(Dispatch.status == 'open').all()
     unreviewed = db.query(Alert).filter(Alert.reviewed == False).count()
     
     demo_active = conf.get('demo_clock', {}).get('enabled', False)
@@ -82,33 +82,50 @@ def api_status():
         
     db.close()
     
-    return {
-        "camera": status['camera'],
-        "fps": status['fps'],
-        "source": status['source'],
-        "now": iso_now(),
-        "demo_clock_active": demo_active,
-        "after_hours_active": ah_active,
-        "open_dispatch": {
-            "id": open_d.id,
-            "truck_no": open_d.truck_no,
-            "invoice_qty": open_d.invoice_qty,
-            "counted_out": open_d.counted_out,
-            "counted_in": open_d.counted_in,
-            "net_count": open_d.net_count
-        } if open_d else None,
-        "out_total_today": status['out_today'],
-        "in_total_today": status['in_today'],
-        "unreviewed_alerts": unreviewed
-    }
+    status['now'] = iso_now()
+    status['demo_clock_active'] = demo_active
+    status['after_hours_active'] = ah_active
+    
+    status['open_dispatches'] = {}
+    for d in open_ds:
+        status['open_dispatches'][d.camera_id] = {
+            "id": d.id,
+            "truck_no": d.truck_no,
+            "invoice_qty": d.invoice_qty,
+            "counted_out": d.counted_out,
+            "counted_in": d.counted_in,
+            "net_count": d.net_count,
+            "camera_id": d.camera_id
+        }
+        
+    # backwards compatibility
+    open_d = open_ds[0] if open_ds else None
+    if open_d:
+        status['open_dispatch'] = status['open_dispatches'][open_d.camera_id]
+    else:
+        status['open_dispatch'] = None
+        
+    status['unreviewed_alerts'] = unreviewed
+    return status
 
 @app.get("/api/stream")
 def api_stream():
     return StreamingResponse(frame_generator(), media_type="multipart/x-mixed-replace; boundary=frame")
 
+@app.get("/api/stream/{camera_id}")
+def api_stream_camera(camera_id: str):
+    return StreamingResponse(frame_generator(camera_id), media_type="multipart/x-mixed-replace; boundary=frame")
+
 @app.get("/api/snapshot")
 def api_snapshot():
     frame = get_latest_frame()
+    if not frame:
+        raise HTTPException(status_code=503, detail="No frame available")
+    return StreamingResponse(iter([frame]), media_type="image/jpeg")
+
+@app.get("/api/snapshot/{camera_id}")
+def api_snapshot_camera(camera_id: str):
+    frame = get_latest_frame(camera_id)
     if not frame:
         raise HTTPException(status_code=503, detail="No frame available")
     return StreamingResponse(iter([frame]), media_type="image/jpeg")
@@ -121,7 +138,7 @@ def api_summary_today():
     
     dispatched = sum(d.net_count for d in closed)
     invoice = sum(d.invoice_qty for d in closed)
-    mismatch = dispatched - invoice
+    mismatch = sum(d.diff for d in closed if d.result != 'matched')
     db.close()
     
     return {
@@ -141,7 +158,8 @@ def get_dispatches(limit: int = 50):
             "id": d.id, "truck_no": d.truck_no, "invoice_qty": d.invoice_qty,
             "status": d.status, "started_at": d.started_at, "closed_at": d.closed_at,
             "counted_out": d.counted_out, "counted_in": d.counted_in,
-            "net_count": d.net_count, "diff": d.diff, "result": d.result
+            "net_count": d.net_count, "diff": d.diff, "result": d.result,
+            "camera_id": d.camera_id
         })
     db.close()
     return data
@@ -149,6 +167,7 @@ def get_dispatches(limit: int = 50):
 class DispatchStartReq(BaseModel):
     truck_no: str
     invoice_qty: int
+    camera_id: str = 'cam_1'
 
 @app.post("/api/dispatches")
 def start_dispatch(req: DispatchStartReq):
@@ -157,12 +176,12 @@ def start_dispatch(req: DispatchStartReq):
     truck_no = req.truck_no.upper().replace(" ", "")
     
     db = SessionLocal()
-    open_d = db.query(Dispatch).filter(Dispatch.status == 'open').first()
+    open_d = db.query(Dispatch).filter(Dispatch.status == 'open', Dispatch.camera_id == req.camera_id).first()
     if open_d:
         db.close()
-        raise HTTPException(status_code=409, detail="Dispatch already open")
+        raise HTTPException(status_code=409, detail=f"Dispatch already open for camera {req.camera_id}")
         
-    d = Dispatch(truck_no=truck_no, invoice_qty=req.invoice_qty, status='open', started_at=iso_now())
+    d = Dispatch(truck_no=truck_no, invoice_qty=req.invoice_qty, status='open', started_at=iso_now(), camera_id=req.camera_id)
     db.add(d)
     try:
         db.commit()
@@ -171,7 +190,7 @@ def start_dispatch(req: DispatchStartReq):
     except Exception as e:
         db.rollback()
         db.close()
-        raise HTTPException(status_code=409, detail="Dispatch already open")
+        raise HTTPException(status_code=409, detail=f"Dispatch already open for camera {req.camera_id}")
     db.close()
     return {"id": res}
 
@@ -198,11 +217,11 @@ def close_dispatch(id: int):
         
     if d.result != 'matched':
         msg = f"Truck {d.truck_no}: camera counted {d.net_count}, invoice {d.invoice_qty} ({d.result} {d.diff:+d})."
-        alert = Alert(ts=iso_now(), type='mismatch', severity='medium', message=msg, dispatch_id=d.id)
+        alert = Alert(ts=iso_now(), type='mismatch', severity='medium', message=msg, dispatch_id=d.id, camera_id=d.camera_id)
         db.add(alert)
         db.commit()
         from app.clips import trigger_clip, get_latest_raw_frame
-        trigger_clip(alert.id, get_latest_raw_frame())
+        trigger_clip(alert.id, get_latest_raw_frame(d.camera_id), d.camera_id)
     else:
         db.commit()
     
@@ -228,7 +247,8 @@ def get_alerts(filter: str = 'all'):
         data.append({
             "id": a.id, "ts": a.ts, "type": a.type, "severity": a.severity,
             "message": a.message, "clip_file": a.clip_file, "thumb_file": a.thumb_file,
-            "reviewed": a.reviewed, "review_label": a.review_label, "dispatch_id": a.dispatch_id
+            "reviewed": a.reviewed, "review_label": a.review_label, "dispatch_id": a.dispatch_id,
+            "camera_id": a.camera_id
         })
     db.close()
     return data
@@ -255,13 +275,59 @@ def get_clip(file: str):
         raise HTTPException(404)
     return FileResponse(path)
 
+class TelegramSettings(BaseModel):
+    bot_token: str
+    chat_id: str
+
+class DemoClockSettings(BaseModel):
+    enabled: bool
+    time: str
+
+class AfterHoursSettings(BaseModel):
+    start: str
+    end: str
+
+class CameraLine(BaseModel):
+    x1: int
+    y1: int
+    x2: int
+    y2: int
+
+class CameraSettings(BaseModel):
+    id: str
+    name: str
+    source: str
+    enabled: bool
+    counting_line: CameraLine
+    out_side: Literal['positive', 'negative']
+    restricted_zone: List[List[int]]
+
+class ClipSettings(BaseModel):
+    pre_seconds: int
+    post_seconds: int
+
+class SettingsUpdateReq(BaseModel):
+    factory_name: Optional[str] = None
+    telegram: Optional[TelegramSettings] = None
+    demo_clock: Optional[DemoClockSettings] = None
+    after_hours: Optional[AfterHoursSettings] = None
+    cameras: Optional[List[CameraSettings]] = None
+    mismatch_tolerance: Optional[int] = None
+    person_dwell_seconds: Optional[int] = None
+    alert_cooldown_seconds: Optional[int] = None
+    clip: Optional[ClipSettings] = None
+
 @app.get("/api/settings")
 def get_settings():
     return load_config()
 
 @app.put("/api/settings")
-def update_settings(req: dict):
-    for k, v in req.items():
+def update_settings(req: SettingsUpdateReq):
+    update_data = req.model_dump(exclude_unset=True)
+    if 'mismatch_tolerance' in update_data and update_data['mismatch_tolerance'] < 0:
+        raise HTTPException(status_code=422, detail="Negative tolerance not allowed")
+    
+    for k, v in update_data.items():
         save_setting(k, v)
     from app.clock import reset_clock
     reset_clock()
@@ -269,12 +335,12 @@ def update_settings(req: dict):
 
 @app.post("/api/telegram/test")
 def test_telegram():
-    from app.telegram import _send_alert
+    from app.telegram import send_alert_async
     conf = load_config()
     if not conf.get('telegram', {}).get('bot_token'):
         return {"error": "Missing token"}
     try:
-        _send_alert("Test message from StockGuard UI", None)
+        send_alert_async("Test message from StockGuard UI", None)
         return {"status": "ok"}
     except Exception as e:
         return {"error": str(e)}

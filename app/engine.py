@@ -3,6 +3,7 @@ import threading
 import time
 import queue
 import numpy as np
+import os
 from ultralytics import YOLO
 from app.config import load_config
 from app.db import SessionLocal, CountEvent, Dispatch, Alert
@@ -11,62 +12,91 @@ from app.counter import check_line_crossing, reset_stale_tracks
 from app.rules import check_after_hours, check_unplanned_movement, is_after_hours
 from app.clips import append_frame, add_post_frame
 
-_latest_frame = None
+_latest_frame = {}
 _latest_frame_lock = threading.Lock()
-_camera_status = 'offline'
-_fps = 0
-_source_type = 'video'
-_engine_thread = None
-_out_today = 0
-_in_today = 0
+_camera_status = {}
+_fps = {}
+_source_type = {}
+_engine_threads = {}
+_out_today = {}
+_in_today = {}
+_current_day_str = None
 
 _db_queue = queue.Queue()
-_open_dispatch_id = None
+_open_dispatch_id = {}
 _dispatch_lock = threading.Lock()
 _flashing_boxes = {}
 
+_inference_lock = threading.Lock()
+_yolo_model = None
+
+def get_today_str():
+    return now().strftime('%Y-%m-%d')
+
 def db_worker():
-    global _open_dispatch_id, _out_today, _in_today
+    global _open_dispatch_id, _out_today, _in_today, _current_day_str
     db = SessionLocal()
     while True:
         try:
             task = _db_queue.get()
             if task is None:
                 continue
-            
+                
             task_type = task.get('type')
             
+            # Reset counters at midnight
+            today = get_today_str()
+            if today != _current_day_str:
+                _out_today.clear()
+                _in_today.clear()
+                # Compute them accurately from today's count_events in SQLite
+                events = db.query(CountEvent).filter(CountEvent.ts.like(f"{today}%")).all()
+                for e in events:
+                    cam = e.camera_id
+                    _out_today.setdefault(cam, 0)
+                    _in_today.setdefault(cam, 0)
+                    if e.direction == 'OUT':
+                        _out_today[cam] += 1
+                    elif e.direction == 'IN':
+                        _in_today[cam] += 1
+                _current_day_str = today
+            
             if task_type == 'update_dispatch_cache':
-                open_d = db.query(Dispatch).filter(Dispatch.status == 'open').first()
+                open_ds = db.query(Dispatch).filter(Dispatch.status == 'open').all()
                 with _dispatch_lock:
-                    _open_dispatch_id = open_d.id if open_d else None
+                    _open_dispatch_id.clear()
+                    for d in open_ds:
+                        _open_dispatch_id[d.camera_id] = d.id
             elif task_type == 'count_event':
                 cross_dir = task['direction']
                 tid = task['track_id']
                 iso_ts = task['iso_ts']
+                camera_id = task['camera_id']
                 
-                open_d = db.query(Dispatch).filter(Dispatch.status == 'open').first()
+                open_d = db.query(Dispatch).filter(Dispatch.status == 'open', Dispatch.camera_id == camera_id).first()
                 dispatch_id = open_d.id if open_d else None
                 with _dispatch_lock:
-                    _open_dispatch_id = dispatch_id
+                    _open_dispatch_id[camera_id] = dispatch_id
                 
-                evt = CountEvent(ts=iso_ts, direction=cross_dir, track_id=tid, dispatch_id=dispatch_id)
+                evt = CountEvent(ts=iso_ts, direction=cross_dir, track_id=tid, dispatch_id=dispatch_id, camera_id=camera_id)
                 db.add(evt)
                 
                 if cross_dir == 'OUT':
+                    _out_today[camera_id] = _out_today.get(camera_id, 0) + 1
                     if open_d:
                         open_d.counted_out += 1
                         open_d.net_count = open_d.counted_out - open_d.counted_in
                     else:
-                        check_unplanned_movement(task['frame'])
+                        check_unplanned_movement(camera_id, task['frame'])
                 else:
+                    _in_today[camera_id] = _in_today.get(camera_id, 0) + 1
                     if open_d:
                         open_d.counted_in += 1
                         open_d.net_count = open_d.counted_out - open_d.counted_in
                 
                 db.commit()
             elif task_type == 'camera_offline':
-                alert = Alert(ts=task['iso_ts'], type='camera_offline', severity='medium', message=task['message'])
+                alert = Alert(ts=task['iso_ts'], type='camera_offline', severity='medium', message=task['message'], camera_id=task['camera_id'])
                 db.add(alert)
                 db.commit()
         except Exception as e:
@@ -76,56 +106,94 @@ def db_worker():
 threading.Thread(target=db_worker, daemon=True).start()
 
 def start_engine():
-    global _engine_thread
-    if not _engine_thread:
-        _db_queue.put({'type': 'update_dispatch_cache'})
-        _engine_thread = threading.Thread(target=_loop, daemon=True)
-        _engine_thread.start()
+    global _engine_threads, _yolo_model
+    _db_queue.put({'type': 'update_dispatch_cache'})
+    
+    conf = load_config()
+    model_path = conf.get('model_path', 'yolov8n.pt')
+    if _yolo_model is None:
+        _yolo_model = YOLO(model_path)
+        
+    cameras = conf.get('cameras', [])
+    for cam in cameras:
+        cid = cam['id']
+        if cam.get('enabled', True):
+            if cid not in _engine_threads:
+                t = threading.Thread(target=_camera_worker, args=(cid,), daemon=True)
+                _engine_threads[cid] = t
+                t.start()
 
-def get_latest_frame():
+def get_latest_frame(camera_id=None):
     with _latest_frame_lock:
-        return _latest_frame
+        if camera_id:
+            return _latest_frame.get(camera_id)
+        # Default to first available active camera
+        for cid, frame in _latest_frame.items():
+            if frame: return frame
+        return None
 
 def get_status():
     with _dispatch_lock:
-        dispatch_id = _open_dispatch_id
-    return {
-        'camera': _camera_status,
-        'fps': _fps,
-        'source': _source_type,
-        'out_today': _out_today,
-        'in_today': _in_today,
-        'dispatch_id': dispatch_id
-    }
-
-def _loop():
-    global _latest_frame, _camera_status, _fps, _source_type, _out_today, _in_today, _flashing_boxes
+        dispatch_ids = _open_dispatch_id.copy()
     
+    cameras_status = {}
+    conf = load_config()
+    for cam in conf.get('cameras', []):
+        cid = cam['id']
+        cameras_status[cid] = {
+            'camera': _camera_status.get(cid, 'offline'),
+            'fps': _fps.get(cid, 0),
+            'source': _source_type.get(cid, 'video'),
+            'out_today': _out_today.get(cid, 0),
+            'in_today': _in_today.get(cid, 0),
+            'dispatch_id': dispatch_ids.get(cid)
+        }
+        
+    # Maintain backwards compatibility for single camera UI
+    first_cid = conf.get('cameras', [{'id': 'cam_1'}])[0]['id']
+    base_status = cameras_status.get(first_cid, {
+        'camera': 'offline', 'fps': 0, 'source': 'video', 
+        'out_today': 0, 'in_today': 0, 'dispatch_id': None
+    }).copy()
+    base_status['cameras'] = cameras_status
+    return base_status
+
+def _camera_worker(camera_id):
+    global _latest_frame, _camera_status, _fps, _source_type, _flashing_boxes
+    
+    _flashing_boxes[camera_id] = {}
     last_camera_offline_alert_time = 0
-    model = None
     last_dispatch_sync = 0
+    reconnect_delay = 1
+    
+    os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = "rtsp_transport;tcp"
     
     while True:
         conf = load_config()
-        source = conf.get('source', 'videos/demo_loading_bay.mp4')
-        model_path = conf.get('model_path', 'yolov8n.pt')
+        cam_conf = next((c for c in conf.get('cameras', []) if c['id'] == camera_id), None)
         
-        _source_type = 'rtsp' if source.startswith('rtsp') else 'video'
-        
-        if model is None:
-            model = YOLO(model_path)
-            
-        cap = cv2.VideoCapture(source)
-        
-        if not cap.isOpened():
-            _camera_status = 'offline'
-            if time.time() - last_camera_offline_alert_time > 600:
-                _db_queue.put({'type': 'camera_offline', 'iso_ts': iso_now(), 'message': 'Camera is offline'})
-                last_camera_offline_alert_time = time.time()
-            time.sleep(2)
+        if not cam_conf or not cam_conf.get('enabled', True):
+            _camera_status[camera_id] = 'offline'
+            time.sleep(5)
             continue
             
-        _camera_status = 'online'
+        source = cam_conf.get('source', 'videos/demo_loading_bay.mp4')
+        _source_type[camera_id] = 'rtsp' if source.startswith('rtsp') else 'video'
+        
+        cap = cv2.VideoCapture(source)
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        
+        if not cap.isOpened():
+            _camera_status[camera_id] = 'offline'
+            if time.time() - last_camera_offline_alert_time > 600:
+                _db_queue.put({'type': 'camera_offline', 'iso_ts': iso_now(), 'message': f'Camera {camera_id} is offline', 'camera_id': camera_id})
+                last_camera_offline_alert_time = time.time()
+            time.sleep(reconnect_delay)
+            reconnect_delay = min(reconnect_delay * 2, 15)
+            continue
+            
+        reconnect_delay = 1
+        _camera_status[camera_id] = 'online'
         fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
         
         frame_time = 1.0 / fps
@@ -142,30 +210,34 @@ def _loop():
                 last_dispatch_sync = current_time
 
             conf = load_config()
+            cam_conf = next((c for c in conf.get('cameras', []) if c['id'] == camera_id), None)
+            if not cam_conf or not cam_conf.get('enabled', True):
+                break # Exit inner loop and restart
+                
             frame_skip = conf.get('frame_skip', 1)
             conf_thresh = conf.get('confidence', 0.20)
             imgsz = conf.get('image_size', 640)
             
             ok, frame = cap.read()
             if not ok:
-                if conf.get('loop_video', True) and _source_type == 'video':
+                if conf.get('loop_video', True) and _source_type[camera_id] == 'video':
                     cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
                     continue
                 else:
-                    _camera_status = 'offline'
+                    _camera_status[camera_id] = 'offline'
                     if time.time() - last_camera_offline_alert_time > 600:
-                        _db_queue.put({'type': 'camera_offline', 'iso_ts': iso_now(), 'message': 'Camera stream disconnected'})
+                        _db_queue.put({'type': 'camera_offline', 'iso_ts': iso_now(), 'message': f'Camera {camera_id} stream disconnected', 'camera_id': camera_id})
                         last_camera_offline_alert_time = time.time()
                     break
                 
-            append_frame(frame.copy(), fps)
-            add_post_frame(frame.copy())
+            append_frame(camera_id, frame.copy(), fps)
+            add_post_frame(camera_id, frame.copy())
             
             # Detection
-            results = model.track(frame, persist=True, tracker='bytetrack.yaml', conf=conf_thresh, imgsz=imgsz, verbose=False)
+            with _inference_lock:
+                results = _yolo_model.track(frame, persist=True, tracker='bytetrack.yaml', conf=conf_thresh, imgsz=imgsz, verbose=False)
             
             annotated = frame.copy()
-            current_tracks = []
             
             current_now_ts = now().timestamp()
             current_iso_now = iso_now()
@@ -178,41 +250,36 @@ def _loop():
                 
                 for box, tid, cls, cnf in zip(boxes, track_ids, clss, confs):
                     tid = int(tid)
-                    current_tracks.append(tid)
                     x1, y1, x2, y2 = map(int, box)
                     cx = int((x1 + x2) / 2)
                     cy = int((y1 + y2) / 2)
                     
                     if cls == carton_cls:
-                        cross_dir = check_line_crossing(tid, cx, cy, conf.get('counting_line'), conf.get('out_side'), current_now_ts)
+                        cross_dir = check_line_crossing(camera_id, tid, cx, cy, cam_conf.get('counting_line'), cam_conf.get('out_side'), current_now_ts)
                         if cross_dir:
-                            _flashing_boxes[tid] = current_now_ts
-                            if cross_dir == 'OUT':
-                                _out_today += 1
-                            else:
-                                _in_today += 1
-                                
+                            _flashing_boxes[camera_id][tid] = current_now_ts
                             _db_queue.put({
                                 'type': 'count_event',
                                 'direction': cross_dir,
                                 'track_id': tid,
                                 'iso_ts': current_iso_now,
-                                'frame': annotated.copy()
+                                'frame': annotated.copy(),
+                                'camera_id': camera_id
                             })
                             
                         color = (235, 99, 37) # Blue-ish for normal
-                        if tid in _flashing_boxes:
-                            if current_now_ts - _flashing_boxes[tid] < 0.5:
+                        if tid in _flashing_boxes[camera_id]:
+                            if current_now_ts - _flashing_boxes[camera_id][tid] < 0.5:
                                 color = (80, 200, 0) # Green for flashing
                             else:
-                                del _flashing_boxes[tid]
+                                del _flashing_boxes[camera_id][tid]
                                 
                         cv2.rectangle(annotated, (x1, y1), (x2, y2), color, 2)
                         cv2.putText(annotated, f"carton #{tid} {cnf:.2f}", (x1, max(0, y1-10)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2)
                             
                     elif cls == person_cls and cnf >= 0.5:
                         cv2.rectangle(annotated, (x1, y1), (x2, y2), (11, 158, 245), 2)
-                        check_after_hours(cx, cy, annotated.copy())
+                        check_after_hours(camera_id, cx, cy, annotated.copy())
             
             reset_stale_tracks(current_now_ts)
             
@@ -221,7 +288,7 @@ def _loop():
             
             # Restricted zone translucent overlay
             if is_after_hours(current_iso_now, conf):
-                zone = conf.get('restricted_zone')
+                zone = cam_conf.get('restricted_zone')
                 if zone:
                     pts = np.array(zone, np.int32)
                     pts = pts.reshape((-1, 1, 2))
@@ -229,17 +296,19 @@ def _loop():
                     cv2.fillPoly(overlay, [pts], color=(0, 0, 255))
                     cv2.addWeighted(overlay, 0.2, annotated, 0.8, 0, annotated)
 
-            line = conf.get('counting_line')
+            line = cam_conf.get('counting_line')
             if line:
                 cv2.line(annotated, (line['x1'], line['y1']), (line['x2'], line['y2']), (80, 200, 0), 3)
                 mid_x = (line['x1'] + line['x2']) // 2
                 mid_y = (line['y1'] + line['y2']) // 2
-                off_y = -20 if conf.get('out_side') == 'positive' else 20
+                off_y = -20 if cam_conf.get('out_side') == 'positive' else 20
                 cv2.putText(annotated, "OUT SIDE", (mid_x, mid_y + off_y), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (80, 200, 0), 2)
                 
             # UI overlays with translucent backgrounds
             overlay2 = annotated.copy()
-            overlay_txt = f"OUT {_out_today}   IN {_in_today}"
+            out_c = _out_today.get(camera_id, 0)
+            in_c = _in_today.get(camera_id, 0)
+            overlay_txt = f"OUT {out_c}   IN {in_c}"
             cv2.rectangle(overlay2, (10, 10), (250, 50), (0, 0, 0), -1)
             
             clock_txt = now().strftime('%Y-%m-%d %H:%M:%S')
@@ -254,12 +323,12 @@ def _loop():
             annotated = cv2.resize(annotated, (960, 540))
             _, buffer = cv2.imencode('.jpg', annotated, [cv2.IMWRITE_JPEG_QUALITY, 70])
             with _latest_frame_lock:
-                _latest_frame = buffer.tobytes()
+                _latest_frame[camera_id] = buffer.tobytes()
                 
-            _fps = int(fps)
+            _fps[camera_id] = int(fps)
             
             # Pace loop for video files
-            if _source_type == 'video':
+            if _source_type[camera_id] == 'video':
                 elapsed = time.time() - last_read_time
                 sleep_time = frame_time - elapsed
                 if sleep_time > 0:
