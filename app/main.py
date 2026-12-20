@@ -152,7 +152,7 @@ def api_summary_today():
     }
 
 @app.get("/api/dispatches")
-def get_dispatches(limit: int = 50):
+def get_dispatches(limit: int = 50, role: str = Depends(get_current_role)):
     db = SessionLocal()
     res = db.query(Dispatch).order_by(Dispatch.id.desc()).limit(limit).all()
     data = []
@@ -173,7 +173,7 @@ class DispatchStartReq(BaseModel):
     camera_id: str = 'cam_1'
 
 @app.post("/api/dispatches")
-def start_dispatch(req: DispatchStartReq):
+def start_dispatch(req: DispatchStartReq, role: str = Depends(get_current_role)):
     if not (1 <= req.invoice_qty <= 100000):
         raise HTTPException(status_code=400, detail="Invalid qty")
     truck_no = req.truck_no.upper().replace(" ", "")
@@ -190,6 +190,7 @@ def start_dispatch(req: DispatchStartReq):
         db.commit()
         db.refresh(d)
         res = d.id
+        log_audit(role, "start_dispatch", f"Dispatch {res}", f"Truck {truck_no}")
     except Exception as e:
         db.rollback()
         db.close()
@@ -198,7 +199,7 @@ def start_dispatch(req: DispatchStartReq):
     return {"id": res}
 
 @app.post("/api/dispatches/{id}/close")
-def close_dispatch(id: int):
+def close_dispatch(id: int, role: str = Depends(get_current_role)):
     db = SessionLocal()
     d = db.query(Dispatch).filter(Dispatch.id == id).first()
     if not d or d.status != 'open':
@@ -232,11 +233,12 @@ def close_dispatch(id: int):
         "id": d.id, "diff": d.diff, "result": d.result,
         "net_count": d.net_count, "invoice_qty": d.invoice_qty
     }
+    log_audit(role, "close_dispatch", f"Dispatch {d.id}", f"Result {d.result}, Net {d.net_count}")
     db.close()
     return res
 
 @app.get("/api/alerts")
-def get_alerts(filter: str = 'all'):
+def get_alerts(filter: str = 'all', role: str = Depends(require_admin)):
     db = SessionLocal()
     q = db.query(Alert).order_by(Alert.id.desc())
     if filter == 'unreviewed':
