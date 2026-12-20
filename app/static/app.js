@@ -507,6 +507,11 @@ function updateShell() {
   document.getElementById(`nav-${currentRoute.substring(2)}`)?.classList.add('active');
   document.getElementById('page-title').textContent = currentRoute.substring(2).charAt(0).toUpperCase() + currentRoute.substring(3);
   
+  if (window.role === 'guard') {
+      const na = document.getElementById('nav-alerts'); if(na) na.parentElement.style.display = 'none';
+      const ns = document.getElementById('nav-settings'); if(ns) ns.parentElement.style.display = 'none';
+  }
+  
   if (state.status) {
     document.getElementById('top-clock').textContent = state.status.now.split('T')[1];
     

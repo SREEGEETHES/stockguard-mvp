@@ -43,6 +43,15 @@
   <div id="toast-container"></div>
   <div id="modal-container"></div>
 
-  <script src="/static/app.js"></script>
+  <script src="/static/login.js"></script>
+  <script>
+    checkAuth().then(ok => {
+        if(ok) {
+            let s = document.createElement('script');
+            s.src = '/static/app.js';
+            document.body.appendChild(s);
+        }
+    });
+  </script>
 </body>
 </html>
