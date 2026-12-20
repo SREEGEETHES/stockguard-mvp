@@ -56,6 +56,15 @@ class Alert(Base):
     review_label = Column(String, nullable=True)
     camera_id = Column(String, default='cam_1')
 
+class AuditLog(Base):
+    __tablename__ = 'audit_logs'
+    id = Column(Integer, primary_key=True)
+    ts = Column(String)
+    role = Column(String)
+    action = Column(String)
+    target = Column(String)
+    details = Column(String)
+
 class Setting(Base):
     __tablename__ = 'settings'
     key = Column(String, primary_key=True)

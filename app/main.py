@@ -12,8 +12,11 @@ from app.config import load_config, save_setting
 from app.engine import start_engine, get_latest_frame, get_status
 from app.clock import now, iso_now
 from app.rules import _raise_alert
+from app.auth import router as auth_router, require_admin, get_current_role, log_audit
 
 app = FastAPI()
+
+app.include_router(auth_router, prefix="/api")
 
 app.add_middleware(
     CORSMiddleware,
@@ -56,7 +59,7 @@ def index():
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 
 @app.get("/api/status")
-def api_status():
+def api_status(role: str = Depends(get_current_role)):
     status = get_status()
     conf = load_config()
     db = SessionLocal()

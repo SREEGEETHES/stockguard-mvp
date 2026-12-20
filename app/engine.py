@@ -203,6 +203,11 @@ def _camera_worker(camera_id):
         carton_cls = classes_map.get('carton', 0)
         person_cls = classes_map.get('person', 1)
 
+        from app.tamper import check_tamper
+        
+        frame_count = 0
+        last_tamper_alert = 0
+        
         while True:
             current_time = time.time()
             if current_time - last_dispatch_sync > 2.0:
@@ -230,6 +235,21 @@ def _camera_worker(camera_id):
                         last_camera_offline_alert_time = time.time()
                     break
                 
+            frame_count += 1
+            if frame_count % 30 == 0:
+                is_tampered, reason = check_tamper(frame, camera_id)
+                if is_tampered and (time.time() - last_tamper_alert > 600):
+                    db = SessionLocal()
+                    alert = Alert(ts=current_iso_now, type='camera_tamper', severity='high', message=reason, camera_id=camera_id)
+                    db.add(alert)
+                    db.commit()
+                    alert_id = alert.id
+                    db.close()
+                    
+                    from app.clips import trigger_clip
+                    trigger_clip(camera_id, alert_id, frame.copy())
+                    last_tamper_alert = time.time()
+                
             append_frame(camera_id, frame.copy(), fps)
             add_post_frame(camera_id, frame.copy())
             
@@ -255,7 +275,14 @@ def _camera_worker(camera_id):
                     cy = int((y1 + y2) / 2)
                     
                     if cls == carton_cls:
-                        cross_dir = check_line_crossing(camera_id, tid, cx, cy, cam_conf.get('counting_line'), cam_conf.get('out_side'), current_now_ts)
+                        cross_dir = check_line_crossing(
+                            camera_id, tid, cx, cy, 
+                            cam_conf.get('counting_line'), 
+                            cam_conf.get('out_side'), 
+                            current_now_ts,
+                            cam_conf.get('zone_warehouse'),
+                            cam_conf.get('zone_truck')
+                        )
                         if cross_dir:
                             _flashing_boxes[camera_id][tid] = current_now_ts
                             _db_queue.put({
@@ -286,6 +313,21 @@ def _camera_worker(camera_id):
             # Draw Overlays
             overlay = annotated.copy()
             
+            # Warehouse and Truck zones translucent overlay
+            zw = cam_conf.get('zone_warehouse')
+            zt = cam_conf.get('zone_truck')
+            if zw:
+                pts = np.array(zw, np.int32).reshape((-1, 1, 2))
+                cv2.fillPoly(overlay, [pts], color=(255, 0, 0)) # Blue
+                cv2.polylines(overlay, [pts], isClosed=True, color=(255, 0, 0), thickness=2)
+            if zt:
+                pts = np.array(zt, np.int32).reshape((-1, 1, 2))
+                cv2.fillPoly(overlay, [pts], color=(0, 255, 0)) # Green
+                cv2.polylines(overlay, [pts], isClosed=True, color=(0, 255, 0), thickness=2)
+            cv2.addWeighted(overlay, 0.2, annotated, 0.8, 0, annotated)
+            
+            overlay = annotated.copy()
+
             # Restricted zone translucent overlay
             if is_after_hours(current_iso_now, conf):
                 zone = cam_conf.get('restricted_zone')
