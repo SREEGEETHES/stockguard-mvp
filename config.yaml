@@ -1,13 +1,23 @@
-source: videos/demo_loading_bay.mp4
+cameras:
+  - id: cam_1
+    name: 'Loading Bay 1'
+    source: videos/demo_loading_bay.mp4
+    enabled: true
+    counting_line: {x1: 120, y1: 420, x2: 1160, y2: 420}
+    out_side: positive
+    restricted_zone: [[100,200],[1180,200],[1180,700],[100,700]]
+  - id: cam_2
+    name: 'Loading Bay 2'
+    source: videos/demo_loading_bay.mp4
+    enabled: true
+    counting_line: {x1: 120, y1: 420, x2: 1160, y2: 420}
+    out_side: positive
+    restricted_zone: [[100,200],[1180,200],[1180,700],[100,700]]
 loop_video: true
 model_path: yolov8n.pt
 class_names: {carton: 0, person: 1} # COCO classes: person is 0, but yolov8n uses 0 for person. Wait, we should use yolov8n's classes?
 confidence: 0.20
 image_size: 640
-frame_skip: 1
-counting_line: {x1: 120, y1: 420, x2: 1160, y2: 420}
-out_side: positive
-restricted_zone: [[100,200],[1180,200],[1180,700],[100,700]]
 after_hours: {start: '21:00', end: '06:00'}
 person_dwell_seconds: 3
 alert_cooldown_seconds: 120

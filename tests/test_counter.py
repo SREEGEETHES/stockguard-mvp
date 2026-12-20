@@ -9,23 +9,23 @@ class TestCounter(unittest.TestCase):
         
     def test_straight_cross(self):
         # Frame 1: below line
-        res = check_line_crossing(1, 150, 110, self.line, self.out_side, 1.0)
+        res = check_line_crossing('cam_1', 1, 150, 110, self.line, self.out_side, 1.0)
         self.assertIsNone(res)
         # Frame 2: below line
-        res = check_line_crossing(1, 150, 105, self.line, self.out_side, 2.0)
+        res = check_line_crossing('cam_1', 1, 150, 105, self.line, self.out_side, 2.0)
         self.assertIsNone(res)
         # Frame 3: above line
-        res = check_line_crossing(1, 150, 95, self.line, self.out_side, 3.0)
+        res = check_line_crossing('cam_1', 1, 150, 95, self.line, self.out_side, 3.0)
         self.assertEqual(res, 'OUT') # went from positive to negative, out_side is negative -> OUT
         
     def test_jitter(self):
-        check_line_crossing(2, 150, 110, self.line, self.out_side, 1.0)
-        check_line_crossing(2, 150, 105, self.line, self.out_side, 2.0)
-        res = check_line_crossing(2, 150, 95, self.line, self.out_side, 3.0)
+        check_line_crossing('cam_1', 2, 150, 110, self.line, self.out_side, 1.0)
+        check_line_crossing('cam_1', 2, 150, 105, self.line, self.out_side, 2.0)
+        res = check_line_crossing('cam_1', 2, 150, 95, self.line, self.out_side, 3.0)
         self.assertEqual(res, 'OUT')
         
         # Jitter back
-        res = check_line_crossing(2, 150, 105, self.line, self.out_side, 4.0)
+        res = check_line_crossing('cam_1', 2, 150, 105, self.line, self.out_side, 4.0)
         # Within 5 seconds, should return None
         self.assertIsNone(res)
 

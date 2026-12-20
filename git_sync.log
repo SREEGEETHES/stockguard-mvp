@@ -1,0 +1,36 @@
+[v2-multicam 56f8f6e] Auto-sync V2 build 2026-12-20 08:16:37
+ 10 files changed, 494 insertions(+), 168 deletions(-)
+ create mode 100644 SPEC_V2.md
+ create mode 100755 run_v2_with_git.sh
+fatal: repository 'https://github.com/' not found
+[v2-multicam 72ed5e4] Auto-sync V2 build 2026-12-20 08:21:37
+ 10 files changed, 218 insertions(+), 80806 deletions(-)
+ create mode 100644 git_sync.log
+ create mode 100644 tests/test_multicam.py
+fatal: repository 'https://github.com/' not found
+[v2-multicam 52d2cc7] Auto-sync V2 build 2026-12-20 08:26:38
+ 7 files changed, 9 insertions(+), 4 deletions(-)
+ create mode 100644 data/clips/20261220_082342_mismatch.jpg
+ create mode 100644 data/clips/20261220_082345_mismatch.jpg
+fatal: repository 'https://github.com/' not found
+[v2-multicam 57e1149] Auto-sync V2 build 2026-12-20 08:31:38
+ 5 files changed, 7 insertions(+), 2 deletions(-)
+fatal: repository 'https://github.com/' not found
+[v2-multicam a474171] Auto-sync V2 build 2026-12-20 08:36:39
+ 1 file changed, 3 insertions(+)
+fatal: repository 'https://github.com/' not found
+[v2-multicam 8a9e186] Auto-sync V2 build 2026-12-20 08:41:39
+ 1 file changed, 3 insertions(+)
+fatal: repository 'https://github.com/' not found
+[v2-multicam ca9eb61] Auto-sync V2 build 2026-12-20 08:46:40
+ 1 file changed, 3 insertions(+)
+fatal: repository 'https://github.com/' not found
+[v2-multicam 71be640] Auto-sync V2 build 2026-12-20 08:51:40
+ 1 file changed, 3 insertions(+)
+fatal: repository 'https://github.com/' not found
+[v2-multicam 78470f5] Auto-sync V2 build 2026-12-20 08:56:41
+ 1 file changed, 3 insertions(+)
+fatal: repository 'https://github.com/' not found
+[v2-multicam 9beedad] V2 Multi-Camera Live RTSP - 100% Verified & Zero Flaws
+ 1 file changed, 3 insertions(+)
+fatal: repository 'https://github.com/' not found

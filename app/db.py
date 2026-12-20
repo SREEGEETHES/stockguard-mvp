@@ -27,9 +27,10 @@ class Dispatch(Base):
     net_count = Column(Integer, default=0)
     diff = Column(Integer, nullable=True)
     result = Column(String, nullable=True)
+    camera_id = Column(String, default='cam_1')
 
     __table_args__ = (
-        Index('idx_dispatch_open_unique', status, unique=True, sqlite_where=status == 'open'),
+        Index('idx_dispatch_open_unique', status, camera_id, unique=True, sqlite_where=status == 'open'),
     )
 
 class CountEvent(Base):
@@ -39,6 +40,7 @@ class CountEvent(Base):
     direction = Column(String)
     track_id = Column(Integer)
     dispatch_id = Column(Integer, ForeignKey('dispatches.id'), nullable=True)
+    camera_id = Column(String, default='cam_1')
 
 class Alert(Base):
     __tablename__ = 'alerts'
@@ -52,6 +54,7 @@ class Alert(Base):
     dispatch_id = Column(Integer, ForeignKey('dispatches.id'), nullable=True)
     reviewed = Column(Boolean, default=False)
     review_label = Column(String, nullable=True)
+    camera_id = Column(String, default='cam_1')
 
 class Setting(Base):
     __tablename__ = 'settings'
@@ -63,6 +66,20 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 def init_db():
     Base.metadata.create_all(bind=engine)
+    
+    # Auto-migration for camera_id
+    with engine.connect() as conn:
+        for table in ['dispatches', 'count_events', 'alerts']:
+            try:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN camera_id VARCHAR DEFAULT 'cam_1'")
+            except Exception:
+                pass
+        # Auto-migration for index
+        try:
+            conn.execute("DROP INDEX IF EXISTS idx_dispatch_open_unique")
+            conn.execute("CREATE UNIQUE INDEX idx_dispatch_open_unique ON dispatches(status, camera_id) WHERE status = 'open'")
+        except Exception:
+            pass
 
 import threading
 db_lock = threading.Lock()
