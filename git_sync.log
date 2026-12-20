@@ -388,3 +388,7 @@ fatal: unable to access 'https://https://github.com/': Could not resolve host: h
  create mode 100644 tests/test_auth.py
  create mode 100644 tests/test_tamper.py
 fatal: unable to access 'https://https://github.com/': Could not resolve host: https
+[v3-enterprise 61d192c] Auto-sync V3 enterprise build 2026-12-20 17:16:35
+ 6 files changed, 2 insertions(+), 6 deletions(-)
+ create mode 100644 data/clips/20261220_171349_camera_tamper.jpg
+fatal: unable to access 'https://https://github.com/': Could not resolve host: https
