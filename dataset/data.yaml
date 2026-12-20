@@ -1,0 +1,6 @@
+names:
+  0: carton
+  1: person
+path: /home/w02459874/industry-project/dataset
+train: images/train
+val: images/train

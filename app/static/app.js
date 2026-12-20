@@ -1,0 +1,510 @@
+const app = document.getElementById('content');
+let currentRoute = '#/dashboard';
+let state = { status: null, summary: null, dispatches: [], alerts: [], settings: null };
+
+async function fetchAPI(url, options={}) {
+  const res = await fetch(url, options);
+  if (!res.ok) {
+    let msg = res.statusText;
+    try { const data = await res.json(); msg = data.detail || msg; } catch(e){}
+    showToast(msg, 'error');
+    throw new Error(msg);
+  }
+  return res.json();
+}
+
+function showToast(msg, type='success') {
+  const c = document.getElementById('toast-container');
+  const t = document.createElement('div');
+  t.className = `toast ${type}`;
+  t.textContent = msg;
+  c.appendChild(t);
+  setTimeout(() => t.remove(), 4000);
+}
+
+function closeModal() {
+  document.getElementById('modal-container').innerHTML = '';
+}
+
+// ---------------- UI Components ----------------
+
+function renderDashboard() {
+  const s = state.summary || {};
+  const st = state.status || {};
+  
+  const mismatchVal = s.mismatch_today || 0;
+  let mismatchClass = mismatchVal === 0 ? 'green' : 'red';
+  let mismatchStr = mismatchVal > 0 ? `+${mismatchVal}` : mismatchVal;
+
+  const alertsVal = s.alerts_today || 0;
+  
+  let openDispHTML = `<div class="cam-seg-text muted">No open dispatch</div>`;
+  if (st.open_dispatch) {
+    openDispHTML = `<div class="cam-seg-text">${st.open_dispatch.truck_no}</div><div class="cam-seg-label">Invoice: ${st.open_dispatch.invoice_qty}</div>`;
+  }
+
+  let alertsHTML = '';
+  if (state.alerts && state.alerts.length > 0) {
+    alertsHTML = state.alerts.slice(0, 6).map(a => {
+      let icon = a.type.includes('after') || a.type.includes('unplanned') ? 'red' : 'amber';
+      return `
+      <div class="alert-row ${!a.reviewed ? 'unreviewed' : ''}">
+        <div class="alert-icon ${icon}">!</div>
+        <div class="alert-content">
+          <div class="alert-title">${a.message}</div>
+          <div class="alert-time">${new Date(a.ts).toLocaleTimeString()}</div>
+        </div>
+        ${a.clip_file ? `<button class="play-btn" onclick="playClip('${a.clip_file}')">Play clip</button>` : ''}
+      </div>`;
+    }).join('');
+  } else {
+    alertsHTML = `<div class="empty-state">No alerts yet</div>`;
+  }
+  
+  const dispHTML = state.dispatches.slice(0, 5).map(d => {
+    let diffStr = d.diff === 0 ? '0' : (d.diff > 0 ? `+${d.diff}` : d.diff);
+    let diffCls = d.diff === 0 ? 'diff-green' : 'diff-red';
+    if (d.status === 'open') { diffStr = '-'; diffCls = ''; }
+    
+    let badge = '';
+    if (d.status === 'open') badge = `<span class="badge open"><span class="pulse-dot-sm"></span>Open</span>`;
+    else if (d.result === 'matched') badge = `<span class="badge matched">Matched</span>`;
+    else if (d.result === 'short') badge = `<span class="badge short">Short</span>`;
+    else badge = `<span class="badge excess">Excess</span>`;
+    
+    return `<tr>
+      <td>${new Date(d.started_at).toLocaleTimeString()}</td>
+      <td>${d.truck_no}</td>
+      <td>${d.invoice_qty}</td>
+      <td>${d.status === 'open' ? (st.open_dispatch ? st.open_dispatch.net_count : 0) : d.net_count}</td>
+      <td class="${diffCls}">${diffStr}</td>
+      <td>${badge}</td>
+    </tr>`;
+  }).join('');
+
+  app.innerHTML = `
+    <div class="row">
+      <div class="card stat-card">
+        <div class="stat-label">Cartons dispatched today</div>
+        <div class="stat-val">${s.dispatched_today || 0}</div>
+        <div class="stat-cap">OUT minus IN on closed dispatches</div>
+      </div>
+      <div class="card stat-card">
+        <div class="stat-label">Invoice quantity today</div>
+        <div class="stat-val">${s.invoice_today || 0}</div>
+        <div class="stat-cap">From closed dispatches</div>
+      </div>
+      <div class="card stat-card">
+        <div class="stat-label">Mismatch today</div>
+        <div class="stat-val ${mismatchClass}">${mismatchStr}</div>
+        <div class="stat-cap">Camera minus invoice</div>
+      </div>
+      <div class="card stat-card">
+        <div class="stat-label">Alerts today</div>
+        <div class="stat-val ${alertsVal > 0 ? 'amber' : ''}">${alertsVal}</div>
+        <div class="stat-cap">${st.unreviewed_alerts || 0} unreviewed</div>
+      </div>
+    </div>
+    <div class="row">
+      <div class="card live-cam-card">
+        <div class="card-header">
+          <div class="card-title">Live camera - Loading bay 1</div>
+          <div class="cam-info"><div class="pulse-dot"></div><span class="live-text">LIVE</span> ${st.fps || 0} fps</div>
+        </div>
+        <div class="video-area">
+          ${st.camera === 'online' ? `<img src="/api/stream" onerror="this.style.display='none'">` : `<div class="video-offline">Camera offline - retrying</div>`}
+        </div>
+        <div class="cam-counter">
+          <div class="cam-seg"><div class="cam-seg-label">OUT</div><div class="cam-seg-val" id="dash-out">${st.out_total_today || 0}</div></div>
+          <div class="cam-seg"><div class="cam-seg-label">IN</div><div class="cam-seg-val" id="dash-in">${st.in_total_today || 0}</div></div>
+          <div class="cam-seg"><div class="cam-seg-label">Open dispatch</div>${openDispHTML}</div>
+        </div>
+      </div>
+      <div class="card recent-alerts-card">
+        <div class="card-header">
+          <div class="card-title">Recent alerts</div>
+          <div class="view-all" onclick="window.location.hash='#/alerts'">View all</div>
+        </div>
+        <div>${alertsHTML}</div>
+      </div>
+    </div>
+    <div class="row">
+      <div class="card table-card">
+        <div class="card-header"><div class="card-title">Today's dispatches</div></div>
+        <table class="table">
+          <thead><tr><th>Time</th><th>Truck</th><th>Invoice qty</th><th>Camera count</th><th>Difference</th><th>Status</th></tr></thead>
+          <tbody>${dispHTML}</tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+function renderDispatches() {
+  const dispHTML = state.dispatches.map(d => {
+    let diffStr = d.diff === 0 ? '0' : (d.diff > 0 ? `+${d.diff}` : d.diff);
+    let diffCls = d.diff === 0 ? 'diff-green' : 'diff-red';
+    if (d.status === 'open') { diffStr = '-'; diffCls = ''; }
+    
+    let badge = '';
+    if (d.status === 'open') badge = `<span class="badge open"><span class="pulse-dot-sm"></span>Open</span>`;
+    else if (d.result === 'matched') badge = `<span class="badge matched">Matched</span>`;
+    else if (d.result === 'short') badge = `<span class="badge short">Short</span>`;
+    else badge = `<span class="badge excess">Excess</span>`;
+    
+    let action = '';
+    if (d.status === 'open') {
+        action = `<button class="btn btn-secondary" onclick="closeDispatchModal(${d.id})">Close dispatch</button>`;
+    } else {
+        const hasClips = state.alerts.some(a => a.dispatch_id === d.id && a.clip_file);
+        if (hasClips) {
+            action = `<a href="#/alerts" onclick="state.alertTab='Mismatch'; renderAlerts()" style="color:#2563EB; font-weight:500;">View clips</a>`;
+        }
+    }
+    
+    let cameraCount = d.status === 'open' && state.status.open_dispatch ? state.status.open_dispatch.net_count : d.net_count;
+    
+    return `<tr>
+      <td>${new Date(d.started_at).toLocaleTimeString()}</td>
+      <td>${d.truck_no}</td>
+      <td>${d.invoice_qty}</td>
+      <td>${cameraCount}</td>
+      <td class="${diffCls}">${diffStr}</td>
+      <td>${badge}</td>
+      <td>${action}</td>
+    </tr>`;
+  }).join('');
+
+  app.innerHTML = `
+    <div class="page-top">
+      <div class="page-top-text">${state.dispatches.length} dispatches today</div>
+      <button class="btn btn-primary" onclick="newDispatchModal()">+ New dispatch</button>
+    </div>
+    <div class="card table-card">
+      <table class="table">
+        <thead><tr><th>Time</th><th>Truck</th><th>Invoice qty</th><th>Camera count</th><th>Difference</th><th>Status</th><th>Actions</th></tr></thead>
+        <tbody>${dispHTML || '<tr><td colspan="7" style="text-align:center;color:#64748B;">No dispatches</td></tr>'}</tbody>
+      </table>
+    </div>
+  `;
+}
+
+// Global modal handlers
+window.newDispatchModal = () => {
+  document.getElementById('modal-container').innerHTML = `
+    <div class="modal-overlay">
+      <div class="modal">
+        <h2 class="modal-title">Start dispatch</h2>
+        <div class="form-group"><label class="form-label">Truck number</label><input type="text" id="nd-truck" class="input" placeholder="KA01AB1234" oninput="this.value=this.value.toUpperCase()"><div id="nd-truck-err" style="color:#DC2626;font-size:12px;margin-top:4px"></div></div>
+        <div class="form-group"><label class="form-label">Invoice quantity</label><input type="number" id="nd-qty" class="input" placeholder="400"><div id="nd-qty-err" style="color:#DC2626;font-size:12px;margin-top:4px"></div></div>
+        <div class="modal-footer">
+          <button class="btn btn-secondary" style="width:100px;height:40px" onclick="closeModal()">Cancel</button>
+          <button class="btn btn-primary" style="width:120px;height:40px" onclick="startDispatch()">Start loading</button>
+        </div>
+      </div>
+    </div>`;
+};
+
+window.startDispatch = async () => {
+  const t = document.getElementById('nd-truck').value;
+  const q = parseInt(document.getElementById('nd-qty').value);
+  document.getElementById('nd-truck-err').textContent = '';
+  document.getElementById('nd-qty-err').textContent = '';
+  let valid = true;
+  if (!t || t.trim() === '') { document.getElementById('nd-truck-err').textContent = 'Required'; valid = false; }
+  if (isNaN(q) || q < 1 || q > 100000) { document.getElementById('nd-qty-err').textContent = 'Must be 1 to 100000'; valid = false; }
+  if (!valid) return;
+  try {
+    await fetchAPI('/api/dispatches', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({truck_no: t, invoice_qty: q})});
+    closeModal();
+    fetchData();
+  } catch(e){}
+};
+
+window.closeDispatchModal = (id) => {
+  const d = state.dispatches.find(x => x.id === id);
+  const cam = state.status.open_dispatch ? state.status.open_dispatch.net_count : 0;
+  const diff = cam - d.invoice_qty;
+  let resStr = diff === 0 ? 'Matched' : (diff > 0 ? `Excess +${diff}` : `Short ${diff}`);
+  let resCol = diff === 0 ? '#16A34A' : '#DC2626';
+  
+  document.getElementById('modal-container').innerHTML = `
+    <div class="modal-overlay">
+      <div class="modal">
+        <h2 class="modal-title">Close dispatch for ${d.truck_no}</h2>
+        <div style="background:#F8FAFC; border-radius:12px; padding:16px;">
+          <div>Invoice ${d.invoice_qty}</div>
+          <div>Camera counted ${cam}</div>
+          <div style="font-size:20px; font-weight:700; color:${resCol}; margin-top:8px">${resStr}</div>
+        </div>
+        <div class="modal-footer">
+          <button class="btn btn-secondary" style="width:100px;height:40px" onclick="closeModal()">Cancel</button>
+          <button class="btn btn-primary" style="width:140px;height:40px" onclick="doCloseDispatch(${id})">Close dispatch</button>
+        </div>
+      </div>
+    </div>`;
+};
+
+window.doCloseDispatch = async (id) => {
+  try {
+    await fetchAPI(`/api/dispatches/${id}/close`, { method: 'POST' });
+    closeModal();
+    fetchData();
+  } catch(e){}
+};
+
+window.playClip = (file) => {
+  document.getElementById('modal-container').innerHTML = `
+    <div class="modal-overlay" onclick="closeModal()">
+      <div class="modal" style="width:800px; padding:0; overflow:hidden; background:black; position:relative" onclick="event.stopPropagation()">
+        <div style="position:absolute; top:16px; right:16px; color:white; font-size:24px; cursor:pointer; z-index:10" onclick="closeModal()">✕</div>
+        <video src="/clips/${file}" controls autoplay style="width:100%; display:block; aspect-ratio: 16/9;"></video>
+      </div>
+    </div>`;
+};
+
+window.reviewAlert = async (id, label) => {
+  try {
+    await fetchAPI(`/api/alerts/${id}/review`, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({label})});
+    fetchData();
+  } catch(e){}
+};
+
+function renderAlerts() {
+  const tabs = ['All', 'Unreviewed', 'After-hours', 'Mismatch', 'Unplanned'];
+  const activeTab = state.alertTab || 'All';
+  
+  const tabsHTML = tabs.map(t => `<div class="tab ${t === activeTab ? 'active' : ''}" onclick="state.alertTab='${t}'; renderAlerts()">${t}</div>`).join('');
+  
+  let filtered = state.alerts;
+  if (activeTab === 'Unreviewed') filtered = filtered.filter(a => !a.reviewed);
+  else if (activeTab === 'After-hours') filtered = filtered.filter(a => a.type === 'after_hours');
+  else if (activeTab === 'Mismatch') filtered = filtered.filter(a => a.type === 'mismatch');
+  else if (activeTab === 'Unplanned') filtered = filtered.filter(a => a.type === 'unplanned_movement');
+
+  const listHTML = filtered.map(a => {
+    let icon = a.type.includes('after') || a.type.includes('unplanned') ? 'red' : 'amber';
+    return `
+    <div class="alert-card">
+      <div class="alert-thumb" onclick="${a.clip_file ? `playClip('${a.clip_file}')` : ''}">
+        ${a.thumb_file ? `<img src="/clips/${a.thumb_file}">` : '<div style="background:#E2E8F0;width:100%;height:100%;border-radius:8px"></div>'}
+        ${a.clip_file ? `<div class="alert-thumb-play">▶</div>` : ''}
+      </div>
+      <div class="alert-card-center">
+        <div><span class="badge ${a.severity==='high'?'excess':'short'}">${a.type.replace('_', ' ')}</span></div>
+        <div class="alert-title">${a.message}</div>
+        <div class="alert-time">${new Date(a.ts).toLocaleTimeString()}</div>
+      </div>
+      <div class="alert-card-right">
+        ${!a.reviewed ? `
+          <button class="btn btn-secondary" onclick="reviewAlert(${a.id}, 'real')">Real</button>
+          <button class="btn btn-secondary" onclick="reviewAlert(${a.id}, 'false_alarm')">False alarm</button>
+        ` : `<div style="font-size:12px;color:#64748B">Reviewed - ${a.review_label.replace('_', ' ')}</div>`}
+      </div>
+    </div>`;
+  }).join('');
+
+  app.innerHTML = `
+    <div class="tabs">${tabsHTML}</div>
+    <div>${listHTML || '<div class="empty-state">No alerts</div>'}</div>
+  `;
+}
+
+window.saveSettings = async () => {
+  const payload = {
+    after_hours: {
+      start: document.getElementById('set-ah-start').value,
+      end: document.getElementById('set-ah-end').value
+    },
+    counting_line: {
+      x1: parseInt(document.getElementById('set-lx1').value),
+      y1: parseInt(document.getElementById('set-ly1').value),
+      x2: parseInt(document.getElementById('set-lx2').value),
+      y2: parseInt(document.getElementById('set-ly2').value)
+    },
+    out_side: document.getElementById('set-out-side') ? document.getElementById('set-out-side').textContent : 'positive',
+    confidence: parseFloat(document.getElementById('set-conf').value),
+    telegram: {
+      bot_token: document.getElementById('set-tg-bot').value,
+      chat_id: document.getElementById('set-tg-chat').value
+    },
+    demo_clock: {
+      enabled: document.getElementById('set-demo-en').checked,
+      time: document.getElementById('set-demo-time').value
+    },
+    mismatch_tolerance: parseInt(document.getElementById('set-tol').value)
+  };
+  try {
+    await fetchAPI('/api/settings', { method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)});
+    showToast('Settings saved');
+    fetchData();
+  } catch(e){}
+};
+
+window.testTelegram = async () => {
+  try {
+    const res = await fetchAPI('/api/telegram/test', {method: 'POST'});
+    if (res.error) showToast(res.error, 'error');
+    else showToast('Test sent');
+  } catch(e){}
+};
+
+function renderSettings() {
+  const s = state.settings || {};
+  const ah = s.after_hours || {start: '21:00', end: '06:00'};
+  const cl = s.counting_line || {x1: 120, y1: 420, x2: 1160, y2: 420};
+  const tg = s.telegram || {bot_token: '', chat_id: ''};
+  const dc = s.demo_clock || {enabled: false, time: '22:30'};
+
+  const missingTg = !tg.bot_token || !tg.chat_id;
+
+  app.innerHTML = `
+    <div class="settings-grid">
+      <div class="settings-col">
+        <div class="settings-card">
+          <div class="settings-card-title">After-hours window</div>
+          <div class="row" style="margin:0"><div class="form-group" style="flex:1"><label class="form-label">Start</label><input class="input" type="time" id="set-ah-start" value="${ah.start}"></div><div class="form-group" style="flex:1"><label class="form-label">End</label><input class="input" type="time" id="set-ah-end" value="${ah.end}"></div></div>
+        </div>
+        <div class="settings-card">
+          <div class="settings-card-title">Counting line</div>
+          <div style="position:relative; width:100%; aspect-ratio:16/9; background:black; margin-bottom:12px; border-radius:8px; overflow:hidden">
+            <img src="/api/snapshot" style="width:100%; height:100%; object-fit:contain; pointer-events:none; position:absolute">
+            <svg id="set-svg-line" viewBox="0 0 1280 720" style="position:absolute; width:100%; height:100%; pointer-events:none">
+              <line id="set-line-overlay" x1="${cl.x1}" y1="${cl.y1}" x2="${cl.x2}" y2="${cl.y2}" stroke="#16A34A" stroke-width="4" />
+            </svg>
+          </div>
+          <div class="row" style="margin:0">
+            <div class="form-group" style="flex:1"><label class="form-label">x1</label><input class="input" type="number" id="set-lx1" value="${cl.x1}" oninput="updateLinePreview()"></div>
+            <div class="form-group" style="flex:1"><label class="form-label">y1</label><input class="input" type="number" id="set-ly1" value="${cl.y1}" oninput="updateLinePreview()"></div>
+            <div class="form-group" style="flex:1"><label class="form-label">x2</label><input class="input" type="number" id="set-lx2" value="${cl.x2}" oninput="updateLinePreview()"></div>
+            <div class="form-group" style="flex:1"><label class="form-label">y2</label><input class="input" type="number" id="set-ly2" value="${cl.y2}" oninput="updateLinePreview()"></div>
+          </div>
+          <div style="margin-top:12px;">
+             <button class="btn btn-secondary" onclick="swapLineDirection()">Swap direction</button>
+             <span style="font-size:12px; color:#64748B; margin-left:8px;">Current OUT side: <span id="set-out-side">${s.out_side || 'positive'}</span></span>
+          </div>
+        </div>
+        <div class="settings-card">
+          <div class="settings-card-title">Detection</div>
+          <div class="form-group"><label class="form-label">Confidence</label><input class="input" type="number" step="0.05" min="0.2" max="0.8" id="set-conf" value="${s.confidence || 0.4}"></div>
+        </div>
+      </div>
+      <div class="settings-col">
+        <div class="settings-card">
+          <div class="settings-card-title">Telegram</div>
+          ${missingTg ? '<div style="background:#FEF3C7; color:#92400E; padding:8px 12px; border-radius:4px; font-size:13px; margin-bottom:12px;">Telegram token and chat ID are missing.</div>' : ''}
+          <div class="form-group"><label class="form-label">Bot token</label><input class="input" type="password" id="set-tg-bot" value="${tg.bot_token}"></div>
+          <div class="form-group"><label class="form-label">Chat ID</label><input class="input" type="text" id="set-tg-chat" value="${tg.chat_id}"></div>
+          <button class="btn btn-secondary" onclick="testTelegram()">Send test message</button>
+        </div>
+        <div class="settings-card">
+          <div class="settings-card-title">Demo clock</div>
+          <div class="form-group"><label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="set-demo-en" ${dc.enabled ? 'checked' : ''}> Simulate time</label></div>
+          <div class="form-group"><label class="form-label">Time</label><input class="input" type="time" id="set-demo-time" value="${dc.time}"></div>
+          <div style="font-size:12px;color:#64748B">Use this to demo the after-hours alert during the day</div>
+        </div>
+        <div class="settings-card">
+          <div class="settings-card-title">Reconciliation</div>
+          <div class="form-group"><label class="form-label">Mismatch tolerance</label><input class="input" type="number" id="set-tol" value="${s.mismatch_tolerance || 0}"></div>
+        </div>
+      </div>
+    </div>
+    <button class="btn btn-primary fixed-save-btn" onclick="saveSettings()">Save settings</button>
+  `;
+}
+
+window.updateLinePreview = function() {
+  const x1 = document.getElementById('set-lx1').value;
+  const y1 = document.getElementById('set-ly1').value;
+  const x2 = document.getElementById('set-lx2').value;
+  const y2 = document.getElementById('set-ly2').value;
+  const line = document.getElementById('set-line-overlay');
+  if (line) {
+    line.setAttribute('x1', x1);
+    line.setAttribute('y1', y1);
+    line.setAttribute('x2', x2);
+    line.setAttribute('y2', y2);
+  }
+};
+
+window.swapLineDirection = function() {
+  const el = document.getElementById('set-out-side');
+  if (el) {
+    const newVal = el.textContent === 'positive' ? 'negative' : 'positive';
+    el.textContent = newVal;
+  }
+};
+
+function updateShell() {
+  document.querySelectorAll('.nav a').forEach(a => a.classList.remove('active'));
+  document.getElementById(`nav-${currentRoute.substring(2)}`)?.classList.add('active');
+  document.getElementById('page-title').textContent = currentRoute.substring(2).charAt(0).toUpperCase() + currentRoute.substring(3);
+  
+  if (state.status) {
+    document.getElementById('top-clock').textContent = state.status.now.split('T')[1];
+    
+    if (state.status.demo_clock_active) {
+      document.getElementById('demo-pill').style.display = 'flex';
+      const timeStr = state.status.now.split('T')[1].substring(0, 5);
+      document.getElementById('demo-pill').textContent = 'Demo clock ' + timeStr;
+    } else {
+      document.getElementById('demo-pill').style.display = 'none';
+    }
+    
+    const sp = document.getElementById('shift-pill');
+    if (state.status.after_hours_active) {
+      sp.className = 'pill after-hours-on';
+      sp.textContent = 'After-hours monitoring ON';
+    } else {
+      sp.className = 'pill after-hours-off';
+      sp.textContent = 'Shift hours';
+    }
+    
+    const cd = document.getElementById('cam-dot');
+    const ct = document.getElementById('cam-text');
+    if (state.status.camera === 'online') {
+      cd.className = 'dot online';
+      ct.textContent = 'Camera online';
+    } else {
+      cd.className = 'dot offline';
+      ct.textContent = 'Camera offline';
+    }
+    document.getElementById('cam-mode').textContent = state.status.source === 'rtsp' ? 'Live RTSP mode' : 'Demo video mode';
+    
+    const ub = document.getElementById('unreviewed-badge');
+    if (state.status.unreviewed_alerts > 0) {
+      ub.style.display = 'flex';
+      ub.textContent = state.status.unreviewed_alerts;
+    } else {
+      ub.style.display = 'none';
+    }
+  }
+}
+
+function render() {
+  updateShell();
+  if (currentRoute === '#/dashboard') renderDashboard();
+  else if (currentRoute === '#/dispatches') renderDispatches();
+  else if (currentRoute === '#/alerts') renderAlerts();
+  else if (currentRoute === '#/settings') renderSettings();
+}
+
+async function fetchData() {
+  try {
+    state.status = await fetchAPI('/api/status');
+    if (currentRoute === '#/dashboard') state.summary = await fetchAPI('/api/summary/today');
+    if (['#/dashboard', '#/dispatches'].includes(currentRoute)) state.dispatches = await fetchAPI('/api/dispatches');
+    if (['#/dashboard', '#/alerts'].includes(currentRoute)) state.alerts = await fetchAPI('/api/alerts');
+    if (currentRoute === '#/settings' && !state.settings) state.settings = await fetchAPI('/api/settings');
+    render();
+  } catch(e) {}
+}
+
+window.addEventListener('hashchange', () => {
+  currentRoute = window.location.hash || '#/dashboard';
+  state.settings = null;
+  fetchData();
+});
+window.location.hash = window.location.hash || '#/dashboard';
+
+setInterval(fetchData, 1000);

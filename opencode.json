@@ -1,0 +1,27 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "google-vertex/gemini-3.1-pro-preview",
+  "provider": {
+    "google-vertex": {
+      "options": {
+        "project": "absolute-codex-509711-u0",
+        "location": "global"
+      },
+      "models": {
+        "gemini-3.1-pro-preview": {
+          "name": "Gemini 3.1 Pro Preview"
+        },
+        "gemini-2.5-pro": {
+          "name": "Gemini 2.5 Pro"
+        }
+      }
+    }
+  },
+  "permission": {
+    "bash": {
+      "*": "allow",
+      "sudo*": "deny",
+      "rm -rf /*": "deny"
+    }
+  }
+}

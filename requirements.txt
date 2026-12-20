@@ -1,0 +1,10 @@
+ultralytics
+opencv-python
+fastapi
+uvicorn[standard]
+sqlalchemy
+pydantic
+pyyaml
+requests
+numpy
+python-multipart

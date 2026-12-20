@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+*.pyc
+loop.log
+data/stockguard.db
+data/clips/*.mp4

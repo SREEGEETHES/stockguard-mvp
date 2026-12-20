@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>StockGuard</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div id="app">
+    <div class="sidebar">
+      <div class="brand">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        <span>StockGuard</span>
+      </div>
+      <ul class="nav">
+        <li><a href="#/dashboard" id="nav-dashboard">Dashboard</a></li>
+        <li><a href="#/dispatches" id="nav-dispatches">Dispatches</a></li>
+        <li><a href="#/alerts" id="nav-alerts">Alerts <span class="badge" id="unreviewed-badge" style="display:none">0</span></a></li>
+        <li><a href="#/settings" id="nav-settings">Settings</a></li>
+      </ul>
+      <div class="sidebar-bottom">
+        <div class="cam-status"><span class="dot" id="cam-dot"></span><span id="cam-text">Camera offline</span></div>
+        <div class="cam-mode" id="cam-mode">Live RTSP mode</div>
+      </div>
+    </div>
+    
+    <div class="main">
+      <div class="header">
+        <div class="page-title" id="page-title">Dashboard</div>
+        <div class="header-right">
+          <div class="pill after-hours-off" id="shift-pill">Shift hours</div>
+          <div class="pill demo-clock" id="demo-pill" style="display:none">Demo clock</div>
+          <div class="factory-name" id="factory-name">ABC Detergents - Unit 1</div>
+          <div class="clock" id="top-clock">--:--:--</div>
+          <div class="avatar">AD</div>
+        </div>
+      </div>
+      
+      <div class="content" id="content"></div>
+    </div>
+  </div>
+  
+  <div id="toast-container"></div>
+  <div id="modal-container"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
