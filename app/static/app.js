@@ -203,7 +203,10 @@ function renderDispatches() {
   app.innerHTML = `
     <div class="page-top">
       <div class="page-top-text">${state.dispatches.length} dispatches today</div>
-      <button class="btn btn-primary" onclick="newDispatchModal()">+ New dispatch</button>
+      <div>
+        ${window.role === 'admin' ? '<a href="/api/dispatches/export?format=csv" class="btn btn-secondary" style="text-decoration:none; margin-right:10px;">Download CSV Report</a>' : ''}
+        <button class="btn btn-primary" onclick="newDispatchModal()">+ New dispatch</button>
+      </div>
     </div>
     <div class="card table-card">
       <table class="table">
