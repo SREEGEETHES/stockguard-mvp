@@ -18,6 +18,7 @@ from app.ws import router as ws_router
 app = FastAPI()
 
 app.include_router(auth_router, prefix="/api")
+app.include_router(ws_router)
 
 app.add_middleware(
     CORSMiddleware,

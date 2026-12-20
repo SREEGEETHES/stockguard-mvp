@@ -74,7 +74,7 @@ cameras:
   - - 200
     - 100
 loop_video: true
-model_path: yolov8n.pt
+model_path: models/cartons.pt
 class_names:
   carton: 0
   person: 1
