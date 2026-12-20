@@ -238,7 +238,7 @@ def close_dispatch(id: int, role: str = Depends(get_current_role)):
     return res
 
 @app.get("/api/alerts")
-def get_alerts(filter: str = 'all', role: str = Depends(require_admin)):
+def get_alerts(filter: str = 'all', role: str = Depends(get_current_role)):
     db = SessionLocal()
     q = db.query(Alert).order_by(Alert.id.desc())
     if filter == 'unreviewed':

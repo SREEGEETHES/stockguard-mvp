@@ -235,10 +235,13 @@ def _camera_worker(camera_id):
                         last_camera_offline_alert_time = time.time()
                     break
                 
+            current_now_ts = now().timestamp()
+            current_iso_now = iso_now()
+            
             frame_count += 1
             if frame_count % 30 == 0:
                 is_tampered, reason = check_tamper(frame, camera_id)
-                if is_tampered and (time.time() - last_tamper_alert > 600):
+                if is_tampered and (current_now_ts - last_tamper_alert > 600):
                     db = SessionLocal()
                     alert = Alert(ts=current_iso_now, type='camera_tamper', severity='high', message=reason, camera_id=camera_id)
                     db.add(alert)
@@ -248,7 +251,7 @@ def _camera_worker(camera_id):
                     
                     from app.clips import trigger_clip
                     trigger_clip(alert_id, frame.copy(), camera_id)
-                    last_tamper_alert = time.time()
+                    last_tamper_alert = current_now_ts
                 
             append_frame(camera_id, frame.copy(), fps)
             add_post_frame(camera_id, frame.copy())
@@ -258,9 +261,6 @@ def _camera_worker(camera_id):
                 results = _yolo_model.track(frame, persist=True, tracker='bytetrack.yaml', conf=conf_thresh, imgsz=imgsz, verbose=False)
             
             annotated = frame.copy()
-            
-            current_now_ts = now().timestamp()
-            current_iso_now = iso_now()
             
             if results[0].boxes and results[0].boxes.id is not None:
                 boxes = results[0].boxes.xyxy.cpu().numpy()
