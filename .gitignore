@@ -7,3 +7,6 @@ data/clips/*.mp4
 
 run_*.sh
 git_sync.log
+run_*.sh
+*.log
+data/hard_negatives/

@@ -1,5 +1,5 @@
-from fastapi import FastAPI, Request, HTTPException, Form
-from fastapi.responses import StreamingResponse, JSONResponse, FileResponse
+from fastapi import FastAPI, Request, HTTPException, Form, Depends
+from fastapi.responses import StreamingResponse, JSONResponse, FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from typing import List, Optional, Literal, Dict, Any
@@ -12,8 +12,13 @@ from app.config import load_config, save_setting
 from app.engine import start_engine, get_latest_frame, get_status
 from app.clock import now, iso_now
 from app.rules import _raise_alert
+from app.auth import router as auth_router, require_admin, get_current_role, log_audit
+from app.ws import router as ws_router
 
 app = FastAPI()
+
+app.include_router(auth_router, prefix="/api")
+app.include_router(ws_router)
 
 app.add_middleware(
     CORSMiddleware,
@@ -22,11 +27,21 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+from app.heartbeat import start_heartbeat
+from app.webhooks import start_webhook_worker
+from app.maintenance import start_maintenance
+from app.scheduler import start_scheduler
+import time
+
 @app.on_event("startup")
 def startup_event():
     init_db()
     load_config()
     start_engine()
+    start_heartbeat(time.time())
+    start_webhook_worker()
+    start_maintenance()
+    start_scheduler()
 
 def frame_generator(camera_id=None):
     import time
@@ -56,7 +71,7 @@ def index():
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 
 @app.get("/api/status")
-def api_status():
+def api_status(role: str = Depends(get_current_role)):
     status = get_status()
     conf = load_config()
     db = SessionLocal()
@@ -149,7 +164,7 @@ def api_summary_today():
     }
 
 @app.get("/api/dispatches")
-def get_dispatches(limit: int = 50):
+def get_dispatches(limit: int = 50, role: str = Depends(get_current_role)):
     db = SessionLocal()
     res = db.query(Dispatch).order_by(Dispatch.id.desc()).limit(limit).all()
     data = []
@@ -170,7 +185,7 @@ class DispatchStartReq(BaseModel):
     camera_id: str = 'cam_1'
 
 @app.post("/api/dispatches")
-def start_dispatch(req: DispatchStartReq):
+def start_dispatch(req: DispatchStartReq, role: str = Depends(get_current_role)):
     if not (1 <= req.invoice_qty <= 100000):
         raise HTTPException(status_code=400, detail="Invalid qty")
     truck_no = req.truck_no.upper().replace(" ", "")
@@ -187,6 +202,7 @@ def start_dispatch(req: DispatchStartReq):
         db.commit()
         db.refresh(d)
         res = d.id
+        log_audit(role, "start_dispatch", f"Dispatch {res}", f"Truck {truck_no}")
     except Exception as e:
         db.rollback()
         db.close()
@@ -195,7 +211,7 @@ def start_dispatch(req: DispatchStartReq):
     return {"id": res}
 
 @app.post("/api/dispatches/{id}/close")
-def close_dispatch(id: int):
+def close_dispatch(id: int, role: str = Depends(get_current_role)):
     db = SessionLocal()
     d = db.query(Dispatch).filter(Dispatch.id == id).first()
     if not d or d.status != 'open':
@@ -229,11 +245,12 @@ def close_dispatch(id: int):
         "id": d.id, "diff": d.diff, "result": d.result,
         "net_count": d.net_count, "invoice_qty": d.invoice_qty
     }
+    log_audit(role, "close_dispatch", f"Dispatch {d.id}", f"Result {d.result}, Net {d.net_count}")
     db.close()
     return res
 
 @app.get("/api/alerts")
-def get_alerts(filter: str = 'all'):
+def get_alerts(filter: str = 'all', role: str = Depends(get_current_role)):
     db = SessionLocal()
     q = db.query(Alert).order_by(Alert.id.desc())
     if filter == 'unreviewed':
@@ -257,12 +274,35 @@ class ReviewReq(BaseModel):
     label: Literal["real", "false_alarm"]
 
 @app.post("/api/alerts/{id}/review")
-def review_alert(id: int, req: ReviewReq):
+def review_alert(id: int, req: ReviewReq, role: str = Depends(require_admin)):
     db = SessionLocal()
     a = db.query(Alert).filter(Alert.id == id).first()
     if a:
         a.reviewed = True
         a.review_label = req.label
+        
+        # Hard-Negative Collector
+        if req.label == "false_alarm" and a.thumb_file:
+            import os
+            import json
+            import shutil
+            
+            os.makedirs("data/hard_negatives", exist_ok=True)
+            src_path = f"data/clips/{a.thumb_file}"
+            if os.path.exists(src_path):
+                dst_path = f"data/hard_negatives/{a.thumb_file}"
+                shutil.copy(src_path, dst_path)
+                
+                meta = {
+                    "alert_id": a.id,
+                    "type": a.type,
+                    "ts": a.ts,
+                    "camera_id": a.camera_id
+                }
+                with open(f"data/hard_negatives/{a.thumb_file}.json", "w") as f:
+                    json.dump(meta, f)
+                    
+        log_audit(role, "review_alert", f"Alert {id}", f"Label: {req.label}")
         db.commit()
     db.close()
     return {"status": "ok"}
@@ -301,6 +341,8 @@ class CameraSettings(BaseModel):
     counting_line: CameraLine
     out_side: Literal['positive', 'negative']
     restricted_zone: List[List[int]]
+    zone_warehouse: Optional[List[List[int]]] = None
+    zone_truck: Optional[List[List[int]]] = None
 
 class ClipSettings(BaseModel):
     pre_seconds: int
@@ -318,11 +360,11 @@ class SettingsUpdateReq(BaseModel):
     clip: Optional[ClipSettings] = None
 
 @app.get("/api/settings")
-def get_settings():
+def get_settings(role: str = Depends(require_admin)):
     return load_config()
 
 @app.put("/api/settings")
-def update_settings(req: SettingsUpdateReq):
+def update_settings(req: SettingsUpdateReq, role: str = Depends(require_admin)):
     update_data = req.model_dump(exclude_unset=True)
     if 'mismatch_tolerance' in update_data and update_data['mismatch_tolerance'] < 0:
         raise HTTPException(status_code=422, detail="Negative tolerance not allowed")
@@ -331,10 +373,11 @@ def update_settings(req: SettingsUpdateReq):
         save_setting(k, v)
     from app.clock import reset_clock
     reset_clock()
+    log_audit(role, "update_settings", "Settings", "Settings updated")
     return {"status": "ok"}
 
 @app.post("/api/telegram/test")
-def test_telegram():
+def test_telegram(role: str = Depends(require_admin)):
     from app.telegram import send_alert_async
     conf = load_config()
     if not conf.get('telegram', {}).get('bot_token'):
@@ -345,3 +388,88 @@ def test_telegram():
     except Exception as e:
         return {"error": str(e)}
 
+from app.db import AuditLog
+
+@app.get("/api/audit-logs")
+def get_audit_logs(limit: int = 100, role: str = Depends(require_admin)):
+    db = SessionLocal()
+    logs = db.query(AuditLog).order_by(AuditLog.id.desc()).limit(limit).all()
+    res = [{"id": l.id, "ts": l.ts, "role": l.role, "action": l.action, "target": l.target, "details": l.details} for l in logs]
+    db.close()
+    return res
+
+@app.post("/api/cameras/{camera_id}/reset-reference")
+def reset_camera_reference(camera_id: str, role: str = Depends(require_admin)):
+    import os
+    path = f"data/ref_{camera_id}.jpg"
+    if os.path.exists(path):
+        os.remove(path)
+    log_audit(role, "reset_reference", f"Camera {camera_id}")
+    return {"status": "ok"}
+
+@app.get("/api/dispatches/export")
+def export_dispatches(format: str = 'csv', role: str = Depends(require_admin)):
+    import io
+    import csv
+    db = SessionLocal()
+    dispatches = db.query(Dispatch).order_by(Dispatch.id.desc()).all()
+    
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["ID", "Truck No", "Invoice Qty", "Status", "Started At", "Closed At", "Counted Out", "Counted In", "Net Count", "Diff", "Result", "Camera ID"])
+    for d in dispatches:
+        writer.writerow([d.id, d.truck_no, d.invoice_qty, d.status, d.started_at, d.closed_at, d.counted_out, d.counted_in, d.net_count, d.diff, d.result, d.camera_id])
+    db.close()
+    
+    output.seek(0)
+    return StreamingResponse(iter([output.getvalue()]), media_type="text/csv", headers={"Content-Disposition": "attachment; filename=dispatches.csv"})
+
+@app.get("/api/reports/daily")
+def daily_report(role: str = Depends(require_admin)):
+    db = SessionLocal()
+    today = now().strftime("%Y-%m-%d")
+    dispatches = db.query(Dispatch).filter(Dispatch.started_at.like(f"{today}%")).all()
+    alerts = db.query(Alert).filter(Alert.ts.like(f"{today}%")).all()
+    db.close()
+    
+    html = f"""
+    <html><head><title>Daily Report {today}</title></head>
+    <body style="font-family: sans-serif; padding: 20px;">
+    <h1>Daily Report: {today}</h1>
+    <h2>Dispatches</h2>
+    <table border="1" cellpadding="5" cellspacing="0">
+    <tr><th>ID</th><th>Truck No</th><th>Net Count</th><th>Invoice</th><th>Diff</th><th>Result</th></tr>
+    """
+    for d in dispatches:
+        html += f"<tr><td>{d.id}</td><td>{d.truck_no}</td><td>{d.net_count}</td><td>{d.invoice_qty}</td><td>{d.diff}</td><td>{d.result}</td></tr>"
+    html += "</table><h2>Alerts</h2><ul>"
+    for a in alerts:
+        html += f"<li>{a.ts} - {a.type}: {a.message}</li>"
+    html += "</ul></body></html>"
+    
+    return HTMLResponse(content=html)
+
+
+@app.get("/api/reports/daily.pdf")
+def get_daily_pdf(date: str):
+    from app.reports import generate_daily_pdf
+    import os
+    pdf_path = f"data/reports/daily_{date}.pdf"
+    if not os.path.exists(pdf_path):
+        pdf_path = generate_daily_pdf(date)
+    return FileResponse(pdf_path, media_type="application/pdf", filename=f"daily_{date}.pdf")
+
+@app.get("/api/cameras/{camera_id}/detected-plate")
+def get_detected_plate(camera_id: str):
+    from app.engine import get_latest_plate
+    plate = get_latest_plate(camera_id)
+    return {"camera_id": camera_id, "plate": plate}
+
+@app.post("/api/cameras/{camera_id}/reset-tamper")
+def reset_tamper(camera_id: str, role: str = Depends(get_current_role)):
+    require_admin(role)
+    import os
+    ref_path = f"data/ref_{camera_id}.jpg"
+    if os.path.exists(ref_path):
+        os.remove(ref_path)
+    return {"status": "ok"}

@@ -23,7 +23,28 @@ threading.Thread(target=_tg_worker, daemon=True).start()
 def send_alert_async(message, clip_path=None):
     _tg_queue.put({'message': message, 'clip_path': clip_path})
 
+def send_document_async(doc_path, caption=None):
+    _tg_queue.put({'doc_path': doc_path, 'caption': caption})
+
 def _process_tg_task(task):
+    if 'doc_path' in task:
+        doc_path = task['doc_path']
+        caption = task.get('caption', '')
+        conf = load_config()
+        tg = conf.get('telegram', {})
+        token = tg.get('bot_token')
+        chat_id = tg.get('chat_id')
+        if not token or not chat_id:
+            return
+            
+        url = f"https://api.telegram.org/bot{token}/sendDocument"
+        try:
+            with open(doc_path, 'rb') as f:
+                requests.post(url, data={'chat_id': chat_id, 'caption': caption}, files={'document': f}, timeout=30)
+        except Exception:
+            pass
+        return
+
     message = task['message']
     clip_path = task['clip_path']
     

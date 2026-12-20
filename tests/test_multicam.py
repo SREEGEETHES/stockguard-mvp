@@ -11,16 +11,21 @@ client = TestClient(app)
 
 @pytest.fixture(scope="module", autouse=True)
 def setup_db():
-    if os.path.exists("data/stockguard.db"):
-        os.remove("data/stockguard.db")
     init_db()
     load_config()
     start_engine()
     yield
-    if os.path.exists("data/stockguard.db"):
-        os.remove("data/stockguard.db")
+
+def login():
+    resp = client.post("/api/auth/login", json={"username": "admin", "password": "admin123"})
+    assert resp.status_code == 200
+    token = resp.cookies.get("session")
+    return token
 
 def test_simultaneous_dispatches():
+    token = login()
+    client.cookies.set("session", token)
+    
     # Dispatch on cam_1
     resp1 = client.post("/api/dispatches", json={"truck_no": "TEST1", "invoice_qty": 100, "camera_id": "cam_1"})
     assert resp1.status_code == 200
@@ -40,6 +45,9 @@ def test_simultaneous_dispatches():
     client.post(f"/api/dispatches/{id2}/close")
 
 def test_pydantic_settings_validation():
+    token = login()
+    client.cookies.set("session", token)
+
     # Valid update
     resp = client.put("/api/settings", json={"mismatch_tolerance": 5})
     assert resp.status_code == 200

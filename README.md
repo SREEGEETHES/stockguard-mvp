@@ -1,20 +1,56 @@
-# StockGuard
+# StockGuard V4 Flagship
 
-StockGuard is an AI dispatch counter and theft alert system.
+Welcome to **StockGuard V4 Flagship**, the enterprise-grade, plug-and-play industrial vision platform for anti-theft and ERP integration.
 
-## Setup
-1. Create a virtual environment: `python -m venv .venv`
-2. Activate it: `. .venv/bin/activate` (or `.\.venv\Scripts\activate` on Windows)
-3. Install dependencies: `pip install -r requirements.txt`
-4. Run the app: `python run.py`
-5. Open `http://localhost:8000` in your browser.
+## V4 Flagship Features
 
-## Swapping the video for RTSP
-Edit `config.yaml` or use the Settings UI to change the `source` to your RTSP URL.
+1. **Interactive Visual Zone & Line Drawer UI**
+   - HTML5 Canvas Calibration Tool on the Settings page.
+   - Visually draw `zone_warehouse` (blue) and `zone_truck` (green) directly over the camera feed.
+   - "Reload Snapshot" and "Reset Tamper Reference" capabilities.
 
-## Retraining the model
-Use `tools/train_colab.ipynb` (or similar) on Google Colab to fine-tune a YOLOv8 model, then place it in `models/cartons.pt`.
+2. **Automatic License Plate Recognition (ANPR)**
+   - Utilizes `rapidocr-onnxruntime` for edge-friendly, CPU-based ANPR.
+   - Detects trucks, crops license plates, normalizes Indian plate patterns, and stores the latest plate.
+   - "Auto-Fill Plate" button on the New Dispatch modal for fast data entry.
 
-## Known limitations
-- Single camera only.
-- No roles/login implemented.
+3. **Real-Time WebSocket Alerts & Browser Audio Siren**
+   - Zero-polling event broadcasting via FastAPI WebSockets (`/ws/events`).
+   - Browser Web Audio API siren for high-severity alerts (`camera_tamper`, `after_hours_movement`).
+
+4. **Production Line Conveyor Mode & Warehouse Shrinkage**
+   - Configurable `camera_role` (`loading_bay` vs `production_line`).
+   - Tracks `Produced Today` from production lines and visualizes Shrinkage/Stock Differences on the Dashboard.
+
+5. **Outbound ERP Webhooks & Storage Maintenance**
+   - Webhook outbox using an SQLite queue with auto-retries and HMAC signatures.
+   - Automatic nightly maintenance: SQLite DB compression/backup and intelligent >30-day alert clip retention cleanup.
+
+6. **Automated Daily Shift PDF Report & Telegram Digest**
+   - Executive PDF generation via `fpdf2` summarizing dispatches, production, shrinkage, and alerts.
+   - Automatic Telegram broadcast at configurable times (e.g., `21:00`).
+
+7. **Turnkey Docker Deployment & Cloud Heartbeat Ping**
+   - Single-command `docker-compose up` setup.
+   - 60-second JSON health pings to external monitoring endpoints reporting uptime and disk usage.
+
+8. **ONNX Fast-Inference Export**
+   - `tools/export_onnx.py` provided to natively export PyTorch models to ONNX.
+   - Dynamic `inference_backend` selection between PyTorch and ONNX for hardware acceleration.
+
+## Setup & Deployment
+
+Using Docker Compose (Recommended):
+```bash
+docker-compose up -d --build
+```
+Volumes (`./data`, `./models`, `./videos`, `./config.yaml`) persist across restarts.
+
+Manual setup:
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python3 tools/export_onnx.py
+uvicorn app.main:app --host 0.0.0.0 --port 8000
+```

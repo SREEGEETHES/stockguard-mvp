@@ -20,6 +20,7 @@ _source_type = {}
 _engine_threads = {}
 _out_today = {}
 _in_today = {}
+_latest_plates = {}
 _current_day_str = None
 
 _db_queue = queue.Queue()
@@ -95,10 +96,20 @@ def db_worker():
                         open_d.net_count = open_d.counted_out - open_d.counted_in
                 
                 db.commit()
+                from app.ws import broadcast_event
+                broadcast_event("count_update", {
+                    "camera_id": camera_id,
+                    "direction": cross_dir,
+                    "dispatch_id": dispatch_id,
+                    "net_count": open_d.net_count if open_d else 0,
+                    "produced_today": _out_today.get(camera_id, 0)
+                })
             elif task_type == 'camera_offline':
                 alert = Alert(ts=task['iso_ts'], type='camera_offline', severity='medium', message=task['message'], camera_id=task['camera_id'])
                 db.add(alert)
                 db.commit()
+            elif task_type == 'plate_detected':
+                _latest_plates[task['camera_id']] = task['plate']
         except Exception as e:
             print(f"DB worker error: {e}")
             db.rollback()
@@ -110,7 +121,12 @@ def start_engine():
     _db_queue.put({'type': 'update_dispatch_cache'})
     
     conf = load_config()
-    model_path = conf.get('model_path', 'yolov8n.pt')
+    model_path = conf.get('model_path', 'models/cartons.pt')
+    inference_backend = conf.get('inference_backend', 'auto')
+    
+    if inference_backend == 'onnx' and model_path.endswith('.pt'):
+        model_path = model_path.replace('.pt', '.onnx')
+    
     if _yolo_model is None:
         _yolo_model = YOLO(model_path)
         
@@ -122,6 +138,9 @@ def start_engine():
                 t = threading.Thread(target=_camera_worker, args=(cid,), daemon=True)
                 _engine_threads[cid] = t
                 t.start()
+
+def get_latest_plate(camera_id):
+    return _latest_plates.get(camera_id, None)
 
 def get_latest_frame(camera_id=None):
     with _latest_frame_lock:
@@ -199,10 +218,17 @@ def _camera_worker(camera_id):
         frame_time = 1.0 / fps
         last_read_time = time.time()
         
-        classes_map = conf.get('class_names', {'carton': 0, 'person': 1})
+        classes_map = conf.get('class_names', {'carton': 0, 'person': 1, 'truck': 7})
         carton_cls = classes_map.get('carton', 0)
         person_cls = classes_map.get('person', 1)
+        truck_cls = classes_map.get('truck', 7)
+        anpr_enabled = cam_conf.get('anpr_enabled', False)
 
+        from app.tamper import check_tamper
+        
+        frame_count = 0
+        last_tamper_alert = 0
+        
         while True:
             current_time = time.time()
             if current_time - last_dispatch_sync > 2.0:
@@ -230,6 +256,24 @@ def _camera_worker(camera_id):
                         last_camera_offline_alert_time = time.time()
                     break
                 
+            current_now_ts = now().timestamp()
+            current_iso_now = iso_now()
+            
+            frame_count += 1
+            if frame_count % 30 == 0:
+                is_tampered, reason = check_tamper(frame, camera_id)
+                if is_tampered and (current_now_ts - last_tamper_alert > 600):
+                    db = SessionLocal()
+                    alert = Alert(ts=current_iso_now, type='camera_tamper', severity='high', message=reason, camera_id=camera_id)
+                    db.add(alert)
+                    db.commit()
+                    alert_id = alert.id
+                    db.close()
+                    
+                    from app.clips import trigger_clip
+                    trigger_clip(alert_id, frame.copy(), camera_id)
+                    last_tamper_alert = current_now_ts
+                
             append_frame(camera_id, frame.copy(), fps)
             add_post_frame(camera_id, frame.copy())
             
@@ -238,9 +282,6 @@ def _camera_worker(camera_id):
                 results = _yolo_model.track(frame, persist=True, tracker='bytetrack.yaml', conf=conf_thresh, imgsz=imgsz, verbose=False)
             
             annotated = frame.copy()
-            
-            current_now_ts = now().timestamp()
-            current_iso_now = iso_now()
             
             if results[0].boxes and results[0].boxes.id is not None:
                 boxes = results[0].boxes.xyxy.cpu().numpy()
@@ -255,7 +296,14 @@ def _camera_worker(camera_id):
                     cy = int((y1 + y2) / 2)
                     
                     if cls == carton_cls:
-                        cross_dir = check_line_crossing(camera_id, tid, cx, cy, cam_conf.get('counting_line'), cam_conf.get('out_side'), current_now_ts)
+                        cross_dir = check_line_crossing(
+                            camera_id, tid, cx, cy, 
+                            cam_conf.get('counting_line'), 
+                            cam_conf.get('out_side'), 
+                            current_now_ts,
+                            cam_conf.get('zone_warehouse'),
+                            cam_conf.get('zone_truck')
+                        )
                         if cross_dir:
                             _flashing_boxes[camera_id][tid] = current_now_ts
                             _db_queue.put({
@@ -280,12 +328,37 @@ def _camera_worker(camera_id):
                     elif cls == person_cls and cnf >= 0.5:
                         cv2.rectangle(annotated, (x1, y1), (x2, y2), (11, 158, 245), 2)
                         check_after_hours(camera_id, cx, cy, annotated.copy())
+                    elif cls == truck_cls and anpr_enabled and cnf >= 0.5:
+                        cv2.rectangle(annotated, (x1, y1), (x2, y2), (255, 0, 0), 2)
+                        cv2.putText(annotated, f"truck #{tid}", (x1, max(0, y1-10)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255,0,0), 2)
+                        
+                        from app.anpr import extract_plate
+                        plate = extract_plate(frame, [x1, y1, x2, y2])
+                        if plate:
+                            from app.ws import broadcast_event
+                            _db_queue.put({'type': 'plate_detected', 'plate': plate, 'camera_id': camera_id})
+                            broadcast_event('plate_detected', {'plate': plate, 'camera_id': camera_id})
             
             reset_stale_tracks(current_now_ts)
             
             # Draw Overlays
             overlay = annotated.copy()
             
+            # Warehouse and Truck zones translucent overlay
+            zw = cam_conf.get('zone_warehouse')
+            zt = cam_conf.get('zone_truck')
+            if zw:
+                pts = np.array(zw, np.int32).reshape((-1, 1, 2))
+                cv2.fillPoly(overlay, [pts], color=(255, 0, 0)) # Blue
+                cv2.polylines(overlay, [pts], isClosed=True, color=(255, 0, 0), thickness=2)
+            if zt:
+                pts = np.array(zt, np.int32).reshape((-1, 1, 2))
+                cv2.fillPoly(overlay, [pts], color=(0, 255, 0)) # Green
+                cv2.polylines(overlay, [pts], isClosed=True, color=(0, 255, 0), thickness=2)
+            cv2.addWeighted(overlay, 0.2, annotated, 0.8, 0, annotated)
+            
+            overlay = annotated.copy()
+
             # Restricted zone translucent overlay
             if is_after_hours(current_iso_now, conf):
                 zone = cam_conf.get('restricted_zone')

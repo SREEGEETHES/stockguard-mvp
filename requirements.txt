@@ -8,3 +8,8 @@ pyyaml
 requests
 numpy
 python-multipart
+rapidocr-onnxruntime
+fpdf2
+websockets
+onnx
+onnxruntime

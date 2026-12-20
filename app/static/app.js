@@ -35,7 +35,23 @@ function closeModal() {
 
 function renderDashboard() {
   const s = state.summary || {};
+  
   const st = state.status || {};
+  st.total_out = 0;
+  st.produced_today = 0;
+  if(st.cameras) {
+     for(let k in st.cameras) {
+        st.total_out += (st.cameras[k].out_today || 0);
+        if(state.settings && state.settings.cameras) {
+           let c = state.settings.cameras.find(x => x.id === k);
+           if(c && c.camera_role === 'production_line') {
+              st.produced_today += (st.cameras[k].out_today || 0);
+              st.total_out -= (st.cameras[k].out_today || 0); // exclude production from total out
+           }
+        }
+     }
+  }
+
   
   const mismatchVal = s.mismatch_today || 0;
   let mismatchClass = mismatchVal === 0 ? 'green' : 'red';
@@ -127,6 +143,23 @@ function renderDashboard() {
         <div class="stat-val ${alertsVal > 0 ? 'amber' : ''}">${alertsVal}</div>
         <div class="stat-cap">${st.unreviewed_alerts || 0} unreviewed</div>
       </div>
+      <div class="card stat-card">
+        <div class="stat-label">Production Line</div>
+        <div class="stat-val">${st.produced_today || 0}</div>
+        <div class="stat-cap">Produced Today</div>
+      </div>
+      <div class="card stat-card">
+        <div class="stat-label">Shrinkage / Stock Diff</div>
+        <div class="stat-val ${((st.produced_today || 0) - (st.total_out || 0)) < 0 ? 'red' : ''}">${(st.produced_today || 0) - (st.total_out || 0)}</div>
+        <div class="stat-cap">Produced - Total Dispatched</div>
+      </div>
+
+      <div class="card stat-card">
+        <div class="stat-label">Audio Siren</div>
+        <div class="stat-val" id="siren-status" style="font-size: 16px;">OFF</div>
+        <div class="stat-cap" style="margin-top: 5px;"><button class="btn btn-primary" style="font-size: 10px; padding: 2px 6px;" onclick="toggleSiren()">Toggle</button></div>
+      </div>
+
     </div>
     <div class="row">
       <div class="card live-cam-card">
@@ -164,7 +197,23 @@ function renderDashboard() {
 }
 
 function renderDispatches() {
+  
   const st = state.status || {};
+  st.total_out = 0;
+  st.produced_today = 0;
+  if(st.cameras) {
+     for(let k in st.cameras) {
+        st.total_out += (st.cameras[k].out_today || 0);
+        if(state.settings && state.settings.cameras) {
+           let c = state.settings.cameras.find(x => x.id === k);
+           if(c && c.camera_role === 'production_line') {
+              st.produced_today += (st.cameras[k].out_today || 0);
+              st.total_out -= (st.cameras[k].out_today || 0); // exclude production from total out
+           }
+        }
+     }
+  }
+
   const dispHTML = state.dispatches.map(d => {
     let diffStr = d.diff === 0 ? '0' : (d.diff > 0 ? `+${d.diff}` : d.diff);
     let diffCls = d.diff === 0 ? 'diff-green' : 'diff-red';
@@ -203,7 +252,10 @@ function renderDispatches() {
   app.innerHTML = `
     <div class="page-top">
       <div class="page-top-text">${state.dispatches.length} dispatches today</div>
-      <button class="btn btn-primary" onclick="newDispatchModal()">+ New dispatch</button>
+      <div>
+        ${window.role === 'admin' ? '<a href="/api/dispatches/export?format=csv" class="btn btn-secondary" style="text-decoration:none; margin-right:10px;">Download CSV Report</a>' : ''}
+        <button class="btn btn-primary" onclick="newDispatchModal()">+ New dispatch</button>
+      </div>
     </div>
     <div class="card table-card">
       <table class="table">
@@ -252,7 +304,23 @@ window.startDispatch = async () => {
 
 window.closeDispatchModal = (id) => {
   const d = state.dispatches.find(x => x.id === id);
+  
   const st = state.status || {};
+  st.total_out = 0;
+  st.produced_today = 0;
+  if(st.cameras) {
+     for(let k in st.cameras) {
+        st.total_out += (st.cameras[k].out_today || 0);
+        if(state.settings && state.settings.cameras) {
+           let c = state.settings.cameras.find(x => x.id === k);
+           if(c && c.camera_role === 'production_line') {
+              st.produced_today += (st.cameras[k].out_today || 0);
+              st.total_out -= (st.cameras[k].out_today || 0); // exclude production from total out
+           }
+        }
+     }
+  }
+
   const camNet = (st.open_dispatches && st.open_dispatches[d.camera_id]) ? st.open_dispatches[d.camera_id].net_count : 0;
   const diff = camNet - d.invoice_qty;
   let resStr = diff === 0 ? 'Matched' : (diff > 0 ? `Excess +${diff}` : `Short ${diff}`);
@@ -365,6 +433,17 @@ window.saveSettings = async () => {
       x2: parseInt(document.getElementById('set-lx2').value),
       y2: parseInt(document.getElementById('set-ly2').value)
     };
+    try {
+        let rz = document.getElementById('set-rz').value;
+        targetCam.restricted_zone = rz ? JSON.parse(rz) : [];
+        let zw = document.getElementById('set-zw').value;
+        targetCam.zone_warehouse = zw ? JSON.parse(zw) : null;
+        let zt = document.getElementById('set-zt').value;
+        targetCam.zone_truck = zt ? JSON.parse(zt) : null;
+    } catch(e) {
+        showToast('Invalid JSON for zones', 'error');
+        return;
+    }
   }
 
   const payload = {
@@ -446,6 +525,10 @@ function renderSettings() {
              <button class="btn btn-secondary" onclick="swapLineDirection()">Swap direction</button>
              <span style="font-size:12px; color:#64748B; margin-left:8px;">Current OUT side: <span id="set-out-side">${cam.out_side || 'positive'}</span></span>
           </div>
+          <div class="form-group" style="margin-top:12px"><label class="form-label">Warehouse Zone (JSON [[x,y],...])</label><input class="input" type="text" id="set-zw" value="${cam.zone_warehouse ? JSON.stringify(cam.zone_warehouse) : ''}"></div>
+          <div class="form-group"><label class="form-label">Truck Zone (JSON [[x,y],...])</label><input class="input" type="text" id="set-zt" value="${cam.zone_truck ? JSON.stringify(cam.zone_truck) : ''}"></div>
+          <div class="form-group"><label class="form-label">Restricted Zone (JSON [[x,y],...])</label><input class="input" type="text" id="set-rz" value="${JSON.stringify(cam.restricted_zone || [])}"></div>
+          <button class="btn btn-secondary" style="width:100%; margin-top:8px" onclick="resetTamperRef('${activeCamId}')">Reset Tamper Reference</button>
         </div>
       </div>
       <div class="settings-col">
@@ -474,11 +557,50 @@ function renderSettings() {
           <div class="settings-card-title">Reconciliation</div>
           <div class="form-group"><label class="form-label">Mismatch tolerance</label><input class="input" type="number" id="set-tol" value="${s.mismatch_tolerance || 0}"></div>
         </div>
+        <div class="settings-card">
+          <div class="settings-card-title">System & Logs</div>
+          <button class="btn btn-secondary" onclick="viewAuditLogs()">View Audit Logs</button>
+          <button class="btn btn-secondary" style="margin-top:10px" onclick="doLogout()">Logout</button>
+        </div>
       </div>
     </div>
     <button class="btn btn-primary fixed-save-btn" onclick="saveSettings()">Save settings</button>
   `;
 }
+
+window.resetTamperRef = async function(camId) {
+    try {
+        await fetchAPI(`/api/cameras/${camId}/reset-reference`, { method: 'POST' });
+        showToast("Tamper reference reset");
+    } catch(e) {}
+};
+
+window.viewAuditLogs = async function() {
+    try {
+        let logs = await fetchAPI('/api/audit-logs');
+        let rows = logs.map(l => `<tr><td>${l.ts}</td><td>${l.role}</td><td>${l.action}</td><td>${l.target}</td><td>${l.details}</td></tr>`).join('');
+        document.getElementById('modal-container').innerHTML = `
+        <div class="modal-overlay" onclick="closeModal()">
+            <div class="modal-content" style="max-width:800px; width:100%" onclick="event.stopPropagation()">
+                <div class="modal-title">Audit Logs</div>
+                <div style="max-height:400px; overflow:auto;">
+                    <table class="table" style="font-size:13px;">
+                        <thead><tr><th>Time</th><th>Role</th><th>Action</th><th>Target</th><th>Details</th></tr></thead>
+                        <tbody>${rows}</tbody>
+                    </table>
+                </div>
+                <div style="margin-top:20px;text-align:right">
+                    <button class="btn btn-secondary" onclick="closeModal()">Close</button>
+                </div>
+            </div>
+        </div>`;
+    } catch(e) {}
+};
+
+window.doLogout = async function() {
+    await fetch('/api/auth/logout', {method:'POST'});
+    location.reload();
+};
 
 window.updateLinePreview = function() {
   const x1 = document.getElementById('set-lx1').value;
@@ -506,6 +628,11 @@ function updateShell() {
   document.querySelectorAll('.nav a').forEach(a => a.classList.remove('active'));
   document.getElementById(`nav-${currentRoute.substring(2)}`)?.classList.add('active');
   document.getElementById('page-title').textContent = currentRoute.substring(2).charAt(0).toUpperCase() + currentRoute.substring(3);
+  
+  if (window.role === 'guard') {
+      const na = document.getElementById('nav-alerts'); if(na) na.parentElement.style.display = 'none';
+      const ns = document.getElementById('nav-settings'); if(ns) ns.parentElement.style.display = 'none';
+  }
   
   if (state.status) {
     document.getElementById('top-clock').textContent = state.status.now.split('T')[1];
@@ -600,3 +727,192 @@ window.location.hash = window.location.hash || '#/dashboard';
 setInterval(fetchStatus, 1000);
 setInterval(fetchTables, 3000);
 fetchTables();
+
+let audioCtx = null;
+let sirenOscillator = null;
+let sirenPlaying = false;
+let sirenEnabled = false;
+
+function toggleSiren() {
+  sirenEnabled = !sirenEnabled;
+  document.getElementById('siren-status').innerText = 'Siren: ' + (sirenEnabled ? 'ON' : 'OFF');
+}
+
+function playSiren() {
+  if (!sirenEnabled) return;
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (sirenPlaying) return;
+  sirenPlaying = true;
+  
+  sirenOscillator = audioCtx.createOscillator();
+  const gainNode = audioCtx.createGain();
+  sirenOscillator.connect(gainNode);
+  gainNode.connect(audioCtx.destination);
+  
+  sirenOscillator.type = 'square';
+  sirenOscillator.frequency.setValueAtTime(400, audioCtx.currentTime);
+  sirenOscillator.frequency.linearRampToValueAtTime(800, audioCtx.currentTime + 0.5);
+  
+  sirenOscillator.start();
+  setTimeout(() => {
+    sirenOscillator.stop();
+    sirenPlaying = false;
+  }, 2000);
+}
+
+const ws = new WebSocket(`ws://${location.host}/ws/events`);
+ws.onmessage = (event) => {
+  const msg = JSON.parse(event.data);
+  if (msg.event === 'alert_triggered') {
+    if (msg.data.severity === 'high') {
+      playSiren();
+    }
+  } else if (msg.event === 'count_update') {
+    fetchStatus(); // re-fetch stats
+  } else if (msg.event === 'plate_detected') {
+    // maybe flash UI
+  }
+};
+
+let drawMode = null;
+let currentZone = [];
+let drawnZones = { zone_truck: [], zone_warehouse: [] };
+
+window.setDrawMode = function(mode) {
+  drawMode = mode;
+  currentZone = [];
+  showToast('Click 4 points to draw ' + mode);
+};
+
+window.reloadSnapshot = function() {
+  document.getElementById('calib-img').src = `/api/snapshot/${state.settingsSelectedCam}?ts=${Date.now()}`;
+};
+
+window.resetTamperRef = async function() {
+  const res = await fetch(`/api/cameras/${state.settingsSelectedCam}/reset-tamper`, {method: 'POST', headers:{'Authorization': `Bearer ${localStorage.getItem('token')}`}});
+  if(res.ok) showToast('Tamper reference reset');
+};
+
+function initCanvas() {
+  const canvas = document.getElementById('calib-canvas');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  
+  // load existing
+  const cam = state.settings.cameras.find(c => c.id === state.settingsSelectedCam);
+  if (cam) {
+    drawnZones.zone_truck = cam.zone_truck || [];
+    drawnZones.zone_warehouse = cam.zone_warehouse || [];
+  }
+  
+  function render() {
+    ctx.clearRect(0,0,960,540);
+    
+    // draw truck (green)
+    if (drawnZones.zone_truck.length > 0) {
+      ctx.fillStyle = 'rgba(0, 255, 0, 0.3)';
+      ctx.beginPath();
+      ctx.moveTo(drawnZones.zone_truck[0][0], drawnZones.zone_truck[0][1]);
+      for (let p of drawnZones.zone_truck) ctx.lineTo(p[0], p[1]);
+      ctx.closePath();
+      ctx.fill();
+    }
+    // draw warehouse (blue)
+    if (drawnZones.zone_warehouse.length > 0) {
+      ctx.fillStyle = 'rgba(0, 0, 255, 0.3)';
+      ctx.beginPath();
+      ctx.moveTo(drawnZones.zone_warehouse[0][0], drawnZones.zone_warehouse[0][1]);
+      for (let p of drawnZones.zone_warehouse) ctx.lineTo(p[0], p[1]);
+      ctx.closePath();
+      ctx.fill();
+    }
+    // current
+    if (currentZone.length > 0) {
+      ctx.fillStyle = drawMode === 'zone_truck' ? 'rgba(0,255,0,0.5)' : 'rgba(0,0,255,0.5)';
+      for (let p of currentZone) {
+        ctx.fillRect(p[0]-3, p[1]-3, 6, 6);
+      }
+    }
+  }
+  
+  canvas.onmousedown = function(e) {
+    if (!drawMode) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    currentZone.push([x, y]);
+    if (currentZone.length === 4) {
+      drawnZones[drawMode] = currentZone;
+      drawMode = null;
+      currentZone = [];
+    }
+    render();
+  };
+  
+  render();
+}
+
+window.saveCalibration = function() {
+  const camRole = document.getElementById('cam-role').value;
+  const anprEnabled = document.getElementById('cam-anpr').checked;
+  
+  const cams = state.settings.cameras.map(c => {
+    if (c.id === state.settingsSelectedCam) {
+      c.zone_truck = drawnZones.zone_truck;
+      c.zone_warehouse = drawnZones.zone_warehouse;
+      c.camera_role = camRole;
+      c.anpr_enabled = anprEnabled;
+    }
+    return c;
+  });
+  
+  state.settings.cameras = cams;
+  state.settings.webhook_url = document.getElementById('webhook-url').value;
+  state.settings.webhook_secret = document.getElementById('webhook-secret').value;
+  state.settings.daily_report_time = document.getElementById('daily-report-time').value;
+  state.settings.heartbeat_url = document.getElementById('heartbeat-url').value;
+  
+  saveSettingsAPI();
+};
+
+const originalSaveSettings = window.saveSettings;
+window.saveSettings = function() {
+  if (document.getElementById('webhook-url')) {
+    state.settings.webhook_url = document.getElementById('webhook-url').value;
+    state.settings.webhook_secret = document.getElementById('webhook-secret').value;
+    state.settings.daily_report_time = document.getElementById('daily-report-time').value;
+    state.settings.heartbeat_url = document.getElementById('heartbeat-url').value;
+  }
+  originalSaveSettings();
+};
+
+async function saveSettingsAPI() {
+  await fetch('/api/settings', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${localStorage.getItem('token')}` },
+    body: JSON.stringify(state.settings)
+  });
+  showToast('Settings saved');
+}
+
+const originalRenderSettings = renderSettings;
+window.renderSettings = function() {
+  originalRenderSettings();
+  initCanvas();
+};
+
+window.autoFillPlate = async function() {
+  const cam = document.getElementById('start-cam').value;
+  try {
+    const res = await fetch(`/api/cameras/${cam}/detected-plate`);
+    const data = await res.json();
+    if (data.plate) {
+      document.getElementById('start-truck').value = data.plate;
+      showToast('Plate auto-filled: ' + data.plate);
+    } else {
+      showToast('No plate detected recently', 'error');
+    }
+  } catch (e) {
+    showToast('Failed to fetch plate', 'error');
+  }
+};

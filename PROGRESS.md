@@ -64,3 +64,23 @@ Currently verifying runtime functionality and closing loops on QA.
 - [x] Concurrent Multi-Camera Engine deployed (Shared YOLO memory, multi-threading per camera, resilient RTSP disconnect handling).
 - [x] Multi-Camera Dashboard & Settings UI (Camera selector, dispatch camera dropdown, camera alerts badge, per-camera settings).
 - [x] Verification (added `tests/test_multicam.py`, verified with zero regressions).
+
+## Iteration #7 Fixes (V3 Enterprise)
+- [x] Two-Zone Transition State Machine (zone_warehouse -> threshold -> zone_truck) with oscillation prevention.
+- [x] Anti-Tamper Detection (Lens covered, Focus blur, Camera moved via ORB keypoints).
+- [x] Role-Based Access Control (Admin/Guard) with JWT-less token sessions and an Audit Log table.
+- [x] Hard-Negative Collector (Auto-saves false alarm frames for retraining).
+- [x] CSV Reconciliation Export API (`GET /api/dispatches/export`) and Daily HTML report.
+- [x] V3 Production `README.md` completely rewritten.
+
+## Iteration #8 Fixes (V4 Flagship)
+- [x] 1. Interactive Visual Zone & Line Drawer UI (HTML5 Canvas Calibration Tool).
+- [x] 2. Automatic License Plate Recognition (ANPR) using RapidOCR.
+- [x] 3. Real-Time WebSocket Alerts & Browser Audio Siren.
+- [x] 4. Production Line Conveyor Mode & Warehouse Shrinkage math.
+- [x] 5. Outbound ERP Webhook Sync & Nightly DB Maintenance / Clip Retention.
+- [x] 6. Automated Daily Shift PDF Report (fpdf2) & Telegram Digest via scheduler.
+- [x] 7. Turnkey Docker Deployment (`Dockerfile`, `docker-compose.yml`) & Cloud Heartbeat Ping.
+- [x] 8. ONNX Fast-Inference Export script and dynamic model loading.
+- [x] V4 Flagship Test Suite passes with 0 regressions.
+- [x] `README.md` completely updated for V4 capabilities.
